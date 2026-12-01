@@ -710,14 +710,19 @@ Rules:
   `policyRules` are added to the trusted ones (project `allow` rules are still
   rejected). Each project layer is clamped against everything below it, so a
   later project file cannot undo the hardening of an earlier one.
-- `harnesses` is read only from the shared and neutral project files. In a
-  harness-owned file it is ignored with a warning. Sections do not nest, and
-  the section of another harness is ignored, even when it is invalid.
-- Fail-closed degradation extends to the shared file: if it is malformed or
-  unreadable, contains invalid trusted values, or has a `harnesses` container
-  or own section that is not an object, the run is degraded and automatic
-  approval stays off until it is fixed. A malformed neutral project file is
-  reported and ignored, like the existing project file.
+- `harnesses` is read only from the shared and neutral project files, and
+  sections do not nest. In a trusted place where it has no effect (a
+  harness-owned global file, trusted inline options, or inside a section) it
+  degrades the run, because restrictions written there are not being applied;
+  in a project file it is ignored with a warning. The section of another known
+  harness is ignored, even when it is invalid.
+- Fail-closed degradation extends to every trusted layer: if the shared file
+  is malformed or unreadable, a trusted layer holds a value of the wrong type
+  for a security setting, the `harnesses` container or own section is not an
+  object, a section names an unknown harness, or the home directory is unset
+  or relative (so the trusted files cannot be located), the run is degraded
+  and automatic approval stays off until it is fixed. A malformed neutral
+  project file is reported and ignored, like the existing project file.
 
 `opencode-permission-reviewer doctor` lists the layers it considered, lowest
 precedence first, with the status of each file.
@@ -767,15 +772,31 @@ into the same permission shapes (`run_command` → `bash`, `write_file` /
 unknown tools are reviewed, never passed through.
 
 The hook fires for every tool the matcher selects, not only for calls that
-would ask for permission. The default matcher therefore covers only risky
-tools: shell commands, file writes and edits, MCP tools and resources,
-subagents, web search, URL reads, and browser tools. Read-only file tools are
-left to agy.
+would ask for permission. The default matcher is `*`, every tool, so a tool
+agy adds or renames later is reviewed instead of silently skipped. A short
+fixed list of read-only tools (`read_file`, `view_file`, `list_dir`,
+`grep_search`, `find_by_name`, `list_resources`, `command_status`) is handed
+straight back to agy's own policy with `allow`, which approves nothing; no
+evidence is loaded and no model is called for them. Everything else is
+reviewed, unknown tools included.
+
+Some calls can never be approved automatically, whatever the model says, and
+always go to the human: writes to the reviewer's or agy's own control files
+(any `hooks.json` under `.agents/` and its variants, anything under
+`~/.gemini/`, and the reviewer configuration files), arguments that agy might
+read differently from the reviewer (keys that differ only by case, paths
+starting with `~`, containing `$`, or resolving through a symlink out of the
+workspace), and tools whose arguments the reviewer does not know, such as
+`send_command_input`.
 
 User intent comes from agy's JSONL conversation transcript (the
-`<USER_REQUEST>` body of explicit user inputs). When the transcript has no
-user input, the hook's `lastUserInput` field is the fallback. The transcript
-is only read inside that conversation's own data directory.
+`<USER_REQUEST>` body of explicit user inputs) and from the hook's
+`lastUserInput` field. The host field is the authority on the last user
+message: when the transcript disagrees with it, the transcript's user steps
+stop counting as intent and the call cannot be approved automatically. Text
+written by the model or returned by tools is quoted line by line, so it cannot
+imitate a user message. The transcript is only read from that conversation's
+own log directory.
 
 ### Decision mapping
 
@@ -832,7 +853,9 @@ a hook registered before the workspace layout (pointing at
 `src/antigravity/cli.ts`) stops working after you update the checkout: run
 `init` again (with the same scope) to rewrite the entry with
 `packages/antigravity/src/cli.ts`, and confirm with `doctor`.
-`--matcher <regex>` replaces the default matcher, `--timeout <seconds>` sets
+`--matcher <regex>` replaces the default matcher (RE2 syntax; `doctor` warns
+when a custom matcher leaves a risky tool out), `--force` replaces an existing
+entry that holds content `init` would not write, `--timeout <seconds>` sets
 the hook timeout (by default it is derived from the review budget), and
 `--command <cmd>` sets the base command agy runs. `doctor` accepts `--json`. The CLI also provides `script command`, with the same
 contract as the OpenCode CLI's

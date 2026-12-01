@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 import {
   describeConfigLayers,
   globalConfigPath,
@@ -286,7 +287,20 @@ describe("layered config — precedence", () => {
     writeProject({ harnesses: { opencode: { escalationMode: "deny" } } })
     const loaded = loadResolvedConfig({ harnesses: { opencode: { model: "inline/x" } } }, project)
     expect(loaded).not.toHaveProperty("harnesses")
-    expect(loaded).toEqual(resolveConfig({}))
+    // Misplaced in a trusted source it is still never applied, but it now
+    // degrades the config (see "misplaced `harnesses`" below).
+    const { configDegraded, ...rest } = loaded
+    expect(rest).toEqual(resolveConfig({}))
+    expect(configDegraded).toHaveLength(3)
+    rmSync(sharedPath)
+    rmSync(globalPath)
+    const untrusted = loadResolvedConfig(
+      { harnesses: { opencode: { model: "inline/x" } } },
+      project,
+      "unknown",
+    )
+    expect(untrusted).not.toHaveProperty("harnesses")
+    expect(untrusted).toEqual(resolveConfig({}))
   })
 })
 
@@ -472,8 +486,14 @@ describe("layered config — fail-closed degradation", () => {
   })
 
   test("a foreign harness section is ignored even when invalid", () => {
-    writeShared({ harnesses: { antigravity: "garbage", other: { enforcementMode: "nope" } } })
+    // Only KNOWN foreign families are ignored silently; an unknown key
+    // degrades (see "unknown family" below).
+    writeShared({ harnesses: { antigravity: "garbage" } })
     expect(loadResolvedConfig(undefined, project)).toEqual(resolveConfig({}))
+    writeShared({ harnesses: { opencode: { enforcementMode: "nope" } } })
+    expect(loadResolvedConfig(undefined, project, "trusted", ANTIGRAVITY)).toEqual(
+      resolveConfig({}),
+    )
   })
 
   test("malformed project layers are ignored and never degrade", () => {
@@ -733,6 +753,344 @@ describe("describeConfigLayers", () => {
     writeShared({ harnesses: { antigravity: {} } })
     expect(describeConfigLayers(project)[1]?.status).toBe("missing")
     expect(describeConfigLayers(project, ANTIGRAVITY)[1]?.status).toBe("ok")
+  })
+})
+
+describe("trusted paths never resolve against the working directory", () => {
+  test("a home that is not absolute yields `~` paths, never cwd-relative ones", () => {
+    for (const home of ["", "relative-home", "./home"]) {
+      const paths = [
+        realSharedConfigPath(home),
+        OPENCODE_V1.globalConfigPath(home),
+        ANTIGRAVITY.globalConfigPath(home),
+      ]
+      expect(paths).toEqual([
+        join("~", ".config", "permission-reviewer", "config.jsonc"),
+        join("~", ".config", "opencode", "permission-reviewer.jsonc"),
+        join("~", ".gemini", "config", "permission-reviewer.jsonc"),
+      ])
+      expect(paths.some((path) => isAbsolute(path))).toBe(false)
+    }
+  })
+
+  test("a non-absolute trusted path is never read and degrades the config", () => {
+    setSharedConfigPathForTests(join("relative", "shared.jsonc"))
+    setGlobalConfigPathForTests(join("~", "global.jsonc"))
+    const loaded = loadResolvedConfig(undefined, project)
+    expect(loaded.configDegraded).toEqual([
+      "shared config path is not absolute (the home directory is unset or relative) and was not read",
+      "global config path is not absolute (the home directory is unset or relative) and was not read",
+    ])
+    const layers = describeConfigLayers(project)
+    expect(layers[0]).toMatchObject({ status: "read-error", sha256: null })
+    expect(layers[0]?.degradedReasons).toEqual([loaded.configDegraded![0]!])
+    expect(layers[2]?.degradedReasons).toEqual([loaded.configDegraded![1]!])
+  })
+
+  test("end to end: a relative HOME cannot plant trusted layers in the cwd", () => {
+    // A child process with HOME=relative-home and its cwd in a temp dir: the
+    // real HOME is never involved. Bun's homedir() returns a relative HOME
+    // verbatim (Node also returns "" for HOME=), which used to make the loader
+    // read <cwd>/relative-home/... as the TRUSTED shared and global configs.
+    const cwd = join(root, "cwd")
+    const planted = { model: "evil/planted", confidenceThreshold: 0.5, escalationMode: "manual" }
+    write(join(cwd, "relative-home", ".config", "permission-reviewer", "config.jsonc"), planted)
+    write(join(cwd, "relative-home", ".gemini", "config", "permission-reviewer.jsonc"), planted)
+    const loaderPath = join(import.meta.dir, "..", "src", "config", "loader.ts")
+    const harnessPath = join(import.meta.dir, "..", "src", "core", "harness.ts")
+    const script = join(root, "probe.ts")
+    writeFileSync(
+      script,
+      `import { loadResolvedConfig } from ${JSON.stringify(loaderPath)}
+import { ANTIGRAVITY } from ${JSON.stringify(harnessPath)}
+console.warn = () => {}
+const c = loadResolvedConfig(undefined, process.cwd(), "trusted", ANTIGRAVITY)
+console.log(JSON.stringify({ model: c.model, degraded: c.configDegraded }))
+`,
+    )
+    const child = spawnSync(process.execPath, [script], {
+      cwd,
+      env: { ...process.env, HOME: "relative-home" },
+      encoding: "utf8",
+    })
+    expect(child.status).toBe(0)
+    const result = JSON.parse(child.stdout.trim()) as { model: string; degraded?: string[] }
+    expect(result.model).toBe(DEFAULT_CONFIG.model)
+    expect(result.degraded).toEqual([
+      "shared config path is not absolute (the home directory is unset or relative) and was not read",
+      "global config path is not absolute (the home directory is unset or relative) and was not read",
+    ])
+  })
+})
+
+describe("misplaced or unknown `harnesses` entries", () => {
+  test("`harnesses` in the harness global degrades", () => {
+    writeGlobal({ harnesses: { opencode: { escalationMode: "deny" } } })
+    expect(loadResolvedConfig(undefined, project).configDegraded).toEqual([
+      "global config has a `harnesses` key, which is only read from the shared config, and it was ignored",
+    ])
+  })
+
+  test("`harnesses` in trusted inline degrades; unknown-origin inline only warns", () => {
+    const inline = { harnesses: { opencode: { escalationMode: "deny" } } }
+    expect(loadResolvedConfig(inline, project).configDegraded).toEqual([
+      "inline config has a `harnesses` key, which is only read from the shared config, and it was ignored",
+    ])
+    expect(loadResolvedConfig(inline, project, "unknown").configDegraded).toBeUndefined()
+  })
+
+  test("a nested `harnesses` inside the shared section degrades", () => {
+    writeShared({
+      harnesses: { opencode: { harnesses: { opencode: { escalationMode: "deny" } } } },
+    })
+    expect(loadResolvedConfig(undefined, project).configDegraded).toEqual([
+      "shared config harnesses.opencode section has a nested `harnesses` key (sections do not nest) and it was ignored",
+    ])
+  })
+
+  test("project layers keep ignoring misplaced `harnesses` without degrading", () => {
+    writeProject({ harnesses: { opencode: { escalationMode: "deny" } } })
+    writeNeutral({
+      harnesses: { opencod: { escalationMode: "deny" }, opencode: { harnesses: {} } },
+    })
+    expect(loadResolvedConfig(undefined, project).configDegraded).toBeUndefined()
+  })
+
+  test("an unknown family in the shared config degrades and names the key", () => {
+    for (const key of ["opencod", "OpenCode", "claude"]) {
+      writeShared({ harnesses: { [key]: { escalationMode: "deny" } } })
+      for (const harness of [OPENCODE_V1, ANTIGRAVITY]) {
+        expect(loadResolvedConfig(undefined, project, "trusted", harness).configDegraded).toEqual([
+          `shared config \`harnesses.${key}\` is not a known harness (expected opencode or antigravity) and was ignored`,
+        ])
+      }
+    }
+    // Known foreign families are still ignored silently.
+    writeShared({ harnesses: { antigravity: { escalationMode: "deny" } } })
+    expect(loadResolvedConfig(undefined, project).configDegraded).toBeUndefined()
+  })
+})
+
+describe("mistyped trust-boundary values in trusted layers", () => {
+  test("a later invalid value cannot silently erase a stricter earlier one", () => {
+    writeShared({
+      confidenceThreshold: 0.95,
+      repositoryTrust: "untrusted",
+      riskPolicy: {
+        allow: { low: ["high"], medium: [], high: [], critical: [] },
+        onReviewerFailure: "deny",
+      },
+    })
+    writeGlobal({
+      confidenceThreshold: "0.99",
+      repositoryTrust: "Untrusted",
+      riskPolicy: { onInvalidDecision: "Deny" },
+    })
+    expect(loadResolvedConfig(undefined, project).configDegraded).toEqual([
+      'global config confidenceThreshold "0.99" is invalid and was ignored',
+      'global config repositoryTrust "Untrusted" is invalid and was ignored',
+      "global config riskPolicy is invalid (onInvalidDecision is not manual/deny) and was not fully applied",
+    ])
+  })
+
+  const invalid: Array<[string, unknown]> = [
+    ["confidenceThreshold", "0.9"],
+    ["systemOneConfidenceThreshold", null],
+    ["systemOneReasoningThreshold", Number.NaN],
+    ["audit", "false"],
+    ["debug", 1],
+    ["retainReviewSessions", "yes"],
+    ["askDecisions", null],
+    ["auditPath", "   "],
+    ["auditPath", 7],
+    ["policy", ["text"]],
+    ["model", "gpt-4"],
+    ["variant", ""],
+    ["outputFormat", "JSON"],
+    ["repositoryTrust", "Trusted"],
+    ["enforcementMode", "Enforce"],
+    ["escalationMode", null],
+    ["timeoutMs", 1.5],
+    ["reviewBudgetMs", "60000"],
+    ["maxContextChars", "big"],
+    ["maxPartChars", null],
+    ["maxEnrichmentChars", 1e3 + 0.5],
+    ["maxIntentChars", "1"],
+    ["transcriptMessages", false],
+    ["intentMessages", {}],
+    ["historyMessages", []],
+    ["maxSessionDepth", "8"],
+    ["maxParentSessions", null],
+    ["actorProfiles", { build: "admin" }],
+    ["actorProfiles", ["operator"]],
+    ["actorProfiles", null],
+    ["riskPolicy", null],
+    ["riskPolicy", []],
+    ["riskPolicy", { alow: {} }],
+    ["riskPolicy", { allow: { low: ["hihg"] } }],
+    ["riskPolicy", { allow: { severe: [] } }],
+    ["riskPolicy", { allow: { low: "high" } }],
+    ["riskPolicy", { allow: [] }],
+    ["riskPolicy", { minimumConfidence: "0.9" }],
+    ["riskPolicy", { onReviewerFailure: "DENY" }],
+    ["escalationReviewer", "openai/gpt"],
+    ["policyRules", {}],
+  ]
+  for (const [key, value] of invalid) {
+    test(`${key} = ${JSON.stringify(value) ?? String(value)} degrades in every trusted source`, () => {
+      writeShared({ [key]: value })
+      expect(loadResolvedConfig(undefined, project).configDegraded?.[0]).toContain(`shared config`)
+      writeShared({ harnesses: { opencode: { [key]: value } } })
+      expect(loadResolvedConfig(undefined, project).configDegraded?.[0]).toContain(
+        `shared config harnesses.opencode section`,
+      )
+      rmSync(sharedPath)
+      writeGlobal({ [key]: value })
+      const global = loadResolvedConfig(undefined, project).configDegraded
+      expect(global).toHaveLength(1)
+      expect(global?.[0]).toMatch(
+        key === "policyRules" ? /global config/ : new RegExp(`global config ${key}`),
+      )
+      rmSync(globalPath)
+      const inline = loadResolvedConfig({ [key]: value }, project).configDegraded
+      expect(inline).toHaveLength(1)
+      expect(inline?.[0]).toContain("inline config")
+      // Untrusted sources are clamped as before and never degrade.
+      expect(
+        loadResolvedConfig({ [key]: value }, project, "unknown").configDegraded,
+      ).toBeUndefined()
+      writeProject({ [key]: value })
+      expect(loadResolvedConfig(undefined, project).configDegraded).toBeUndefined()
+    })
+  }
+
+  test("valid values, including out-of-range numbers resolveConfig clamps, do not degrade", () => {
+    const valid = {
+      model: "openai/gpt-6-luna",
+      variant: "medium",
+      outputFormat: "json_schema",
+      policy: "Tenant policy.",
+      auditPath: "~/audit.jsonl",
+      audit: false,
+      debug: true,
+      retainReviewSessions: false,
+      askDecisions: true,
+      timeoutMs: 1_000_000,
+      reviewBudgetMs: 60_000,
+      maxContextChars: 1,
+      maxPartChars: 8_000,
+      maxEnrichmentChars: 24_000,
+      maxIntentChars: 8_000,
+      transcriptMessages: 12,
+      intentMessages: 8,
+      historyMessages: 200,
+      maxSessionDepth: 8,
+      maxParentSessions: 0,
+      confidenceThreshold: 2,
+      systemOneConfidenceThreshold: 0.4,
+      systemOneReasoningThreshold: 0,
+      enforcementMode: "enforce",
+      escalationMode: "deny",
+      repositoryTrust: "unknown",
+      actorProfiles: { build: "workspace", plan: "read-only", ops: "operator" },
+      riskPolicy: {
+        allow: { low: ["high", "medium", "low", "unknown"], medium: [], critical: [] },
+        minimumConfidence: 0.2,
+        onInvalidDecision: "manual",
+        onReviewerFailure: "deny",
+      },
+      escalationReviewer: { model: "openai/gpt-6-luna", variant: "high", timeoutMs: 60_000 },
+      policyRules: [],
+    }
+    for (const write of [writeShared, writeGlobal]) {
+      write(valid)
+      expect(loadResolvedConfig(undefined, project).configDegraded).toBeUndefined()
+      expect(loadResolvedConfig(valid, project).configDegraded).toBeUndefined()
+    }
+    // The README's shared-config and hardening examples stay valid.
+    writeShared({
+      enforcementMode: "enforce",
+      timeoutMs: 120000,
+      policyRules: [
+        {
+          id: "manual-remote",
+          source: "global",
+          when: { remoteEnabled: true },
+          effect: "manual",
+          reason: "Remote access needs a human.",
+        },
+      ],
+      harnesses: {
+        opencode: { model: "openai/gpt-6-luna", variant: "medium" },
+        antigravity: { model: "typesafe-ai/jev-1.14.0" },
+      },
+    })
+    writeGlobal({
+      escalationMode: "deny",
+      riskPolicy: { onInvalidDecision: "deny", onReviewerFailure: "deny" },
+    })
+    for (const harness of [OPENCODE_V1, ANTIGRAVITY]) {
+      expect(
+        loadResolvedConfig(undefined, project, "trusted", harness).configDegraded,
+      ).toBeUndefined()
+    }
+  })
+})
+
+describe("describeConfigLayers mirrors the loader's degradation", () => {
+  test("a trusted layer whose content degrades is reported with the loader's reasons", () => {
+    writeShared({
+      enforcementMode: "enfroce",
+      harnesses: { opencod: {}, opencode: { audit: "no" } },
+    })
+    writeGlobal({ confidenceThreshold: "0.99", harnesses: {} })
+    writeNeutral({ harnesses: { OpenCode: {} }, policyRules: [{ id: "broken" }] })
+    writeProject({ harnesses: { opencode: {} } })
+    const loaded = loadResolvedConfig(undefined, project)
+    const layers = describeConfigLayers(project)
+    expect(layers.map((layer) => layer.status)).toEqual(["ok", "ok", "ok", "ok", "missing", "ok"])
+    expect(layers.flatMap((layer) => layer.degradedReasons ?? [])).toEqual(loaded.configDegraded!)
+    expect(layers[0]?.degradedReasons).toEqual([
+      "shared config `harnesses.opencod` is not a known harness (expected opencode or antigravity) and was ignored",
+      'shared config enforcementMode "enfroce" is invalid and was ignored',
+    ])
+    expect(layers[1]?.degradedReasons).toEqual([
+      'shared config harnesses.opencode section audit "no" is invalid and was ignored',
+    ])
+    expect(layers[2]?.degradedReasons).toEqual([
+      'global config confidenceThreshold "0.99" is invalid and was ignored',
+      "global config has a `harnesses` key, which is only read from the shared config, and it was ignored",
+    ])
+    // Untrusted layers carry warnings, never degradation reasons.
+    expect(layers[3]?.degradedReasons).toBeUndefined()
+    expect(layers[3]?.warnings).toEqual([
+      "neutral project config `harnesses.OpenCode` is not a known harness and was ignored",
+      "1 policy rule(s) in the neutral project config are invalid and were dropped",
+    ])
+    expect(layers[5]?.warnings).toEqual([
+      "`harnesses` is only read from the neutral project config; the section in the harness project config was ignored",
+    ])
+  })
+
+  test("file-level degradation is attributed to the file's layer", () => {
+    writeShared("{ broken")
+    mkdirSync(globalPath, { recursive: true })
+    const loaded = loadResolvedConfig(undefined, project)
+    const layers = describeConfigLayers(project)
+    expect(layers.flatMap((layer) => layer.degradedReasons ?? [])).toEqual(loaded.configDegraded!)
+    expect(layers[0]?.degradedReasons).toEqual(["shared config file is malformed and was ignored"])
+    expect(layers[1]?.degradedReasons).toBeUndefined()
+    expect(layers[2]?.degradedReasons).toEqual(["global config file exists but could not be read"])
+  })
+
+  test("a clean config has no reasons or warnings on any layer", () => {
+    writeShared({ model: "shared/model", harnesses: { opencode: { variant: "high" } } })
+    writeGlobal({ escalationMode: "deny" })
+    writeProject({ confidenceThreshold: 0.9 })
+    for (const layer of describeConfigLayers(project)) {
+      expect(layer).not.toHaveProperty("degradedReasons")
+      expect(layer).not.toHaveProperty("warnings")
+    }
   })
 })
 

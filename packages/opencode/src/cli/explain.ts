@@ -526,7 +526,11 @@ function fmtLayer(layer: ConfigLayerDescription): string {
   const name = `${layer.id}:`.padEnd(26)
   const trust = layer.trusted ? "trusted" : "harden-only"
   const detail = layer.detail === undefined ? "" : `\n      ${layer.detail}`
-  return `    ${name}${layerStatusText(layer.status)}  ${trust}  ${layer.path}  sha256=${layer.sha256 ?? "-"}${detail}`
+  // The loader's own findings for this layer: a degraded layer disables
+  // automatic approval even when its file parsed ("ok").
+  const degraded = (layer.degradedReasons ?? []).map((reason) => `\n      DEGRADED: ${reason}`)
+  const warnings = (layer.warnings ?? []).map((warning) => `\n      warning: ${warning}`)
+  return `    ${name}${layerStatusText(layer.status)}  ${trust}  ${layer.path}  sha256=${layer.sha256 ?? "-"}${detail}${degraded.join("")}${warnings.join("")}`
 }
 
 function fmtCounts(map: Record<string, number>): string {

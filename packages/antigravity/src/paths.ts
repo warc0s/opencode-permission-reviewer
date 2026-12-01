@@ -18,7 +18,17 @@ export function globalHooksPath(home: string): string {
   return join(home, ".gemini", "config", "hooks.json")
 }
 
-/** Repository hook registrations (agy runs them with this folder as cwd). */
+/** Repository hook registrations (agy runs them with this folder as cwd).
+ *  The location `init --project` manages. */
 export function projectHooksPath(directory: string): string {
   return join(directory, ".agents", "hooks.json")
+}
+
+/** Every folder name agy reads project hooks from; the first is the one
+ *  `init` writes, the others are still honored by agy. */
+export const PROJECT_HOOK_DIRS = [".agents", ".agent", "_agents", "_agent"] as const
+
+/** hooks.json in each of the folders agy reads in `directory`. */
+export function projectHooksPaths(directory: string): string[] {
+  return PROJECT_HOOK_DIRS.map((folder) => join(directory, folder, "hooks.json"))
 }

@@ -63,12 +63,15 @@ describe("user request extraction", () => {
     expect(extractUserRequest("<USER_REQUEST>\n  \n</USER_REQUEST>")).toBeUndefined()
   })
 
-  test("user text that quotes the closing tag stays user text, metadata does not", () => {
+  // The request ends at the FIRST closing tag: a later one may sit inside
+  // agy's metadata blocks, which carry agent-influenced text. A user who quotes
+  // the closing tag loses the rest of their message as intent (fail-safe).
+  test("the request ends at the first closing tag", () => {
     expect(
       extractUserRequest(
         "<USER_REQUEST>\nexplain </USER_REQUEST> tags\n</USER_REQUEST>\n<ADDITIONAL_METADATA>m</ADDITIONAL_METADATA>",
       ),
-    ).toBe("explain </USER_REQUEST> tags")
+    ).toBe("explain")
   })
 })
 
@@ -87,7 +90,10 @@ describe("transcript translation", () => {
         text: "Run the shell command: echo probe-deny . Then report in one line exactly what happened (output or the error text).",
       },
     ])
-    expect(messages[0]!.info.time).toEqual({ created: Date.parse("2026-12-01T16:30:28Z") })
+    // User steps carry no transcript timestamp: it must not order an old or
+    // forged future step after the host's latest input. Other steps keep theirs.
+    expect(messages[0]!.info.time).toBeUndefined()
+    expect(messages[1]!.info.time).toEqual({ created: Date.parse("2026-12-01T16:30:28Z") })
     const tool = messages[1]!.parts.find((part) => part.type === "tool")
     expect(tool).toMatchObject({
       tool: "run_command",
@@ -172,10 +178,20 @@ describe("transcript path validation", () => {
   test("rejects a conversation directory that is a symlink elsewhere", () => {
     const elsewhere = join(home, "elsewhere")
     mkdirSync(elsewhere, { recursive: true })
-    writeFileSync(join(elsewhere, "t.jsonl"), fixture("transcript_full.jsonl"))
+    mkdirSync(join(elsewhere, ".system_generated", "logs"), { recursive: true })
+    writeFileSync(
+      join(elsewhere, ".system_generated", "logs", "t.jsonl"),
+      fixture("transcript_full.jsonl"),
+    )
     mkdirSync(antigravityBrainDir(home), { recursive: true })
     symlinkSync(elsewhere, join(antigravityBrainDir(home), CONVERSATION_ID))
-    const path = join(antigravityBrainDir(home), CONVERSATION_ID, "t.jsonl")
+    const path = join(
+      antigravityBrainDir(home),
+      CONVERSATION_ID,
+      ".system_generated",
+      "logs",
+      "t.jsonl",
+    )
     expect(resolveTranscriptPath(path, CONVERSATION_ID, home)).toEqual({
       ok: false,
       reason: "conversation directory resolves outside agy's data directory",

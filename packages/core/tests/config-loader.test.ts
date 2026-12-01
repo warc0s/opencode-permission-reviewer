@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { parseJsonc } from "../src/config/jsonc.ts"
+import { parseJsonc, stripCommentsAndTrailingCommas } from "../src/config/jsonc.ts"
 import {
   loadResolvedConfig,
   projectConfigPath,
@@ -10,6 +10,128 @@ import {
   setGlobalConfigPathForTests,
 } from "../src/config/loader.ts"
 import { resolveConfig, DEFAULT_CONFIG } from "../src/config.ts"
+
+/** The previous (quadratic) implementation, kept verbatim as the reference the
+ *  linear rewrite must match output for output. */
+function referenceStrip(input: string): string {
+  let out = ""
+  let i = 0
+  const len = input.length
+  let lastReal = ""
+  const append = (ch: string) => {
+    out += ch
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") lastReal = ch
+  }
+  while (i < len) {
+    const ch = input[i]!
+    const next = input[i + 1]
+    if (ch === '"') {
+      append(ch)
+      i += 1
+      while (i < len) {
+        const c = input[i]!
+        append(c)
+        if (c === "\\" && i + 1 < len) {
+          append(input[i + 1]!)
+          i += 2
+          continue
+        }
+        i += 1
+        if (c === '"') break
+      }
+      continue
+    }
+    if (ch === "/" && next === "/") {
+      i += 2
+      while (i < len && input[i] !== "\n") i += 1
+      continue
+    }
+    if (ch === "/" && next === "*") {
+      i += 2
+      while (i < len && !(input[i] === "*" && input[i + 1] === "/")) i += 1
+      i += 2
+      continue
+    }
+    if ((ch === "}" || ch === "]") && lastReal === ",") {
+      let j = out.length - 1
+      while (j >= 0 && out[j] !== ",") j -= 1
+      if (j >= 0) out = out.slice(0, j)
+      lastReal = ""
+    }
+    append(ch)
+    i += 1
+  }
+  return out
+}
+
+describe("JSONC trailing commas — linear rewrite", () => {
+  const edgeCases = [
+    "",
+    "{}",
+    "[,]",
+    "[,,]",
+    "[1,,]",
+    "{,}",
+    "[1, ]",
+    "[1,\n\t\r ]",
+    "[1, /* c */ ]",
+    "[1, // c\n]",
+    "[1,\f]",
+    "[1,\u00a0]",
+    '{"a":",}",}',
+    '{"a":"\\",}',
+    '{"a":"\\\\",}',
+    '{"a":"x\\,"}',
+    '["unterminated,',
+    '["\\',
+    "[1,]]",
+    "]",
+    ",]",
+    ",,}",
+    "[[1,],[2,],]",
+    '{"a":[1,{"b":2,},],}',
+    "[1,/*",
+    "[1, /* unterminated",
+    "/",
+    "[1,/]",
+    '"\ud83d\ude00",]',
+  ]
+
+  test("matches the previous implementation on edge cases", () => {
+    for (const input of edgeCases) {
+      expect(stripCommentsAndTrailingCommas(input)).toBe(referenceStrip(input))
+    }
+  })
+
+  test("matches the previous implementation on random inputs", () => {
+    const alphabet = ['"', "\\", ",", "}", "]", "{", "[", "/", "*", " ", "\n", "1", "a", ":"]
+    let seed = 0x2545f491
+    const random = () => {
+      seed ^= seed << 13
+      seed ^= seed >>> 17
+      seed ^= seed << 5
+      return (seed >>> 0) / 0x100000000
+    }
+    for (let round = 0; round < 5000; round += 1) {
+      const length = Math.floor(random() * 24)
+      let input = ""
+      for (let k = 0; k < length; k += 1) input += alphabet[Math.floor(random() * alphabet.length)]
+      expect(stripCommentsAndTrailingCommas(input)).toBe(referenceStrip(input))
+    }
+  })
+
+  test("a 1 MiB file full of trailing commas parses in linear time", () => {
+    // Hundreds of thousands of `,]` closes: the old slice-per-close pass took
+    // seconds on this input.
+    const input = "[" + "[1,],".repeat(200_000) + "1]"
+    expect(input.length).toBeGreaterThan(1_000_000)
+    const started = performance.now()
+    const stripped = stripCommentsAndTrailingCommas(input)
+    const elapsed = performance.now() - started
+    expect(stripped.length).toBe(input.length - 200_000)
+    expect(elapsed).toBeLessThan(500)
+  })
+})
 
 describe("JSONC parser", () => {
   test("parses plain JSON", () => {

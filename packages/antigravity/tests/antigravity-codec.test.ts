@@ -12,6 +12,9 @@ const fixture = () =>
     unknown
   >
 
+/** A home that does not exist: the codec never looks at the real one. */
+const HOME = "/nonexistent-home/user"
+
 function parse(value: unknown) {
   return parseHookPayload(typeof value === "string" ? value : JSON.stringify(value))
 }
@@ -19,11 +22,11 @@ function parse(value: unknown) {
 function normalize(name: string, args: unknown, extra: Record<string, unknown> = {}) {
   const parsed = parse({ ...withToolCall(fixture(), name, args), ...extra })
   if (!parsed.ok) throw new Error(parsed.reason)
-  return normalizeAntigravityToolCall(parsed, {
-    reviewID: "rev",
-    generation: "gen",
-    hostVersion: "unknown",
-  })
+  return normalizeAntigravityToolCall(
+    parsed,
+    { reviewID: "rev", generation: "gen", hostVersion: "unknown" },
+    { home: HOME },
+  )
 }
 
 describe("hook payload", () => {
@@ -130,8 +133,12 @@ describe("permission codec", () => {
     expect(normalized.evidenceDirectory).toBe("/workspace/project")
     expect(normalized.worktree).toBe("/workspace/project")
     // The command appears once (as metadata.command), not again as CommandLine.
+    // The engine-facing input holds only what the codec derived; the agent's
+    // other arguments stay visible under a key the engine never interprets.
     expect(normalized.request.metadata.toolInput).toEqual({
       command: "git status && rm -rf build",
+    })
+    expect(normalized.request.metadata.hostArgs).toEqual({
       WaitMsBeforeAsync: 5000,
       toolSummary: "Check status",
     })
@@ -180,7 +187,7 @@ describe("permission codec", () => {
   test("run_command keeps BypassSandbox visible to the reviewer", () => {
     const normalized = normalize("run_command", { CommandLine: "ls", BypassSandbox: true })
     expect(normalized.actionEvidenceComplete).toBe(true)
-    expect((normalized.request.metadata.toolInput as Record<string, unknown>).BypassSandbox).toBe(
+    expect((normalized.request.metadata.hostArgs as Record<string, unknown>).BypassSandbox).toBe(
       true,
     )
   })
@@ -194,7 +201,8 @@ describe("permission codec", () => {
     const edit = normalize("edit_file", { Path: "/abs/b.ts", Target: "a", Replacement: "b" })
     expect(edit.request.permission).toBe("edit")
     expect(edit.request.metadata.filepath).toBe("/abs/b.ts")
-    expect(edit.request.metadata.toolInput).toEqual({
+    expect(edit.request.metadata.toolInput).toBeUndefined()
+    expect(edit.request.metadata.hostArgs).toEqual({
       Path: "/abs/b.ts",
       Target: "a",
       Replacement: "b",
@@ -248,7 +256,8 @@ describe("permission codec", () => {
   test("eager MCP, subagent, browser and unknown tools are still reviewed", () => {
     const eager = normalize("mcp_github_create_issue", { title: "x" })
     expect(eager.request.permission).toBe("mcp_github_create_issue")
-    expect(eager.request.metadata.toolInput).toEqual({ title: "x" })
+    expect(eager.request.metadata.toolInput).toBeUndefined()
+    expect(eager.request.metadata.hostArgs).toEqual({ title: "x" })
     expect(normalize("invoke_subagent", { Task: "x" }).request.permission).toBe("task")
     const browser = normalize("browser_navigate", { Url: "https://example.com" })
     expect(browser.request.permission).toBe("browser_navigate")
@@ -266,11 +275,11 @@ describe("permission codec", () => {
   test("a call without arguments is incomplete", () => {
     const parsed = parse({ ...fixture(), toolCall: { id: "c", name: "invoke_subagent" } })
     if (!parsed.ok) throw new Error(parsed.reason)
-    const normalized = normalizeAntigravityToolCall(parsed, {
-      reviewID: "r",
-      generation: "g",
-      hostVersion: "unknown",
-    })
+    const normalized = normalizeAntigravityToolCall(
+      parsed,
+      { reviewID: "r", generation: "g", hostVersion: "unknown" },
+      { home: HOME },
+    )
     expect(normalized.actionEvidenceComplete).toBe(false)
   })
 })

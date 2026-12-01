@@ -9,10 +9,17 @@
  *   doctor     check registration, config, model, API key and agy
  *   script     print a hash-checked SSH command for a local script
  */
-import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
+import { spawn, type ChildProcess } from "node:child_process"
+import {
+  accessSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  statSync,
+  writeSync,
+} from "node:fs"
 import { homedir } from "node:os"
-import { resolve } from "node:path"
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { isSystemOneReviewerModel, reviewBudgetMs } from "@permission-reviewer/core/config.ts"
@@ -32,24 +39,38 @@ import {
 } from "@permission-reviewer/core/verified-ssh-script.ts"
 import { emergencyDecision, serializeDecision, type HookDecision } from "./decision-codec.ts"
 import {
+  auditWatchdogDecision,
+  decideHook,
   DEFAULT_HOOK_TIMEOUT_SECONDS,
   HOOK_SAFETY_MARGIN_MS,
-  runHook,
+  MAX_HOOK_TIMEOUT_SECONDS,
   WATCHDOG_LEAD_MS,
   type HookInput,
+  type HookProgress,
 } from "./hook.ts"
 import { MAX_HOOK_INPUT_BYTES } from "./hook-payload.ts"
 import {
   applyPlan,
   DEFAULT_MATCHER,
   findRegistration,
+  HooksChangedError,
+  matcherWarnings,
   planInstall,
   planUninstall,
   readHooksFile,
   registrationEntry,
+  validateMatcher,
+  type FoundRegistration,
   type HooksPlan,
 } from "./hooks-config.ts"
-import { globalHooksPath, HOOK_REGISTRATION_KEY, projectHooksPath } from "./paths.ts"
+import {
+  globalHooksPath,
+  HOOK_REGISTRATION_KEY,
+  PROJECT_HOOK_DIRS,
+  projectHooksPath,
+  projectHooksPaths,
+} from "./paths.ts"
+import { KNOWN_RISK_TOOLS, uncoveredRiskTools } from "./tool-coverage.ts"
 
 const NAME = ANTIGRAVITY.cliName
 
@@ -73,22 +94,40 @@ if (import.meta.main) {
 
 // --- hook --------------------------------------------------------------------
 
-/** Process wrapper around runHook. Writes exactly one decision to stdout and
- *  exits 0; a watchdog answers (deny) if the review overruns agy's timeout,
- *  so agy never has to kill the process. Diagnostics go to stderr only. */
+/** Process wrapper around decideHook. Writes exactly one decision to stdout
+ *  and exits 0; a watchdog answers (deny) if the review overruns agy's
+ *  timeout, so agy never has to kill the process. A decision that cannot be
+ *  written exits non-zero, which agy treats as a block. Diagnostics go to
+ *  stderr only. */
 async function hookMain(argv: string[]): Promise<void> {
+  // Longest the watchdog's audit record may hold the exit, once its decision
+  // is already on stdout (well inside WATCHDOG_LEAD_MS).
+  const WATCHDOG_AUDIT_WAIT_MS = 500
   const startedAt = Math.min(Date.now(), Math.round(performance.timeOrigin))
+  const log = (message: string, details?: unknown) =>
+    console.error(`[${NAME}] ${message}`, details ?? "")
   let emitted = false
-  const emit = (decision: HookDecision) => {
+  const progress: HookProgress = {}
+  const emit = (decision: HookDecision, after?: () => Promise<void>) => {
     if (emitted) return
     emitted = true
-    process.stdout.write(serializeDecision(decision), (error) => process.exit(error ? 1 : 0))
+    if (stdoutIsDevNull() || !writeAll(1, serializeDecision(decision))) {
+      log("the decision could not be written to stdout; exiting non-zero so agy blocks the call")
+      process.exit(1)
+    }
+    if (after === undefined) process.exit(0)
+    setTimeout(() => process.exit(0), WATCHDOG_AUDIT_WAIT_MS)
+    void after().finally(() => process.exit(0))
   }
   const parsedArgs = parseHookArgs(argv)
   const timeoutSeconds = parsedArgs.ok ? parsedArgs.timeoutSeconds : DEFAULT_HOOK_TIMEOUT_SECONDS
   const watchdog = setTimeout(
-    () =>
-      emit(emergencyDecision("the review did not finish before the hook timeout; call blocked.")),
+    () => {
+      const decision = emergencyDecision(
+        "the review did not finish before the hook timeout; call blocked.",
+      )
+      emit(decision, () => auditWatchdogDecision(progress, decision, { startedAt, log }))
+    },
     Math.max(500, timeoutSeconds * 1000 - startedAtDelay(startedAt) - WATCHDOG_LEAD_MS),
   )
   try {
@@ -99,24 +138,63 @@ async function hookMain(argv: string[]): Promise<void> {
           Math.max(1_000, Math.min(10_000, timeoutSeconds * 1000 - HOOK_SAFETY_MARGIN_MS)),
         )
       : { ok: false, reason: parsedArgs.reason }
-    const outcome = await runHook({
+    const decision = await decideHook({
       input,
       home: homedir(),
       env: process.env,
       hookTimeoutSeconds: timeoutSeconds,
       startedAt,
+      progress,
     })
     clearTimeout(watchdog)
-    emit(outcome.decision)
+    emit(decision)
   } catch (error) {
     clearTimeout(watchdog)
-    console.error(`[${NAME}] hook failed`, error instanceof Error ? error.message : String(error))
+    log("hook failed", error instanceof Error ? error.message : String(error))
     emit(emergencyDecision("internal error while reviewing the tool call; call blocked."))
   }
 }
 
 function startedAtDelay(startedAt: number): number {
   return Math.max(0, Date.now() - startedAt)
+}
+
+/** Bun reopens a closed stdout on /dev/null at start-up, so a write there
+ *  "succeeds" while agy (or whoever closed it) reads nothing. agy always
+ *  gives the hook a pipe. */
+function stdoutIsDevNull(): boolean {
+  try {
+    const out = fstatSync(1)
+    const devNull = statSync("/dev/null")
+    return out.isCharacterDevice() && out.rdev === devNull.rdev
+  } catch {
+    return true
+  }
+}
+
+/** Write all of `text` to `fd` synchronously. False when it cannot be written
+ *  (closed descriptor, EPIPE, any other error). */
+export function writeAll(
+  fd: number,
+  text: string,
+  write: (fd: number, data: Buffer, offset: number, length: number) => number = writeSync,
+): boolean {
+  const data = Buffer.from(text, "utf8")
+  let written = 0
+  let retries = 0
+  while (written < data.length) {
+    try {
+      written += write(fd, data, written, data.length - written)
+    } catch (error) {
+      // A non-blocking pipe that is momentarily full: wait briefly and retry.
+      if ((error as { code?: unknown }).code === "EAGAIN" && retries++ < 1_000) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2)
+        continue
+      }
+      return false
+    }
+  }
+  return true
 }
 
 export function parseHookArgs(
@@ -132,8 +210,16 @@ export function parseHookArgs(
     const raw = values["hook-timeout"]
     if (raw === undefined) return { ok: true, timeoutSeconds: DEFAULT_HOOK_TIMEOUT_SECONDS }
     const seconds = Number(raw)
-    if (!/^\d+$/.test(raw) || !Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
-      return { ok: false, reason: "--hook-timeout must be a whole number of seconds (1-3600)" }
+    if (
+      !/^\d+$/.test(raw) ||
+      !Number.isInteger(seconds) ||
+      seconds < 1 ||
+      seconds > MAX_HOOK_TIMEOUT_SECONDS
+    )
+      return {
+        ok: false,
+        reason: `--hook-timeout must be a whole number of seconds (1-${MAX_HOOK_TIMEOUT_SECONDS})`,
+      }
     return { ok: true, timeoutSeconds: seconds }
   } catch (error) {
     return {
@@ -216,8 +302,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 function usage(): string {
   return `Usage:
   ${NAME} hook [--hook-timeout <seconds>]          (run by agy; JSON in, decision out)
-  ${NAME} init [--project] [--directory <dir>] [--matcher <regex>] [--timeout <seconds>] [--command <cmd>] [--dry-run]
-  ${NAME} uninstall [--project] [--directory <dir>] [--dry-run]
+  ${NAME} init [--project] [--directory <dir>] [--matcher <regex>] [--timeout <seconds>] [--command <cmd>] [--force] [--dry-run]
+  ${NAME} uninstall [--project] [--directory <dir>] [--force] [--dry-run]
   ${NAME} doctor [--directory <dir>] [--json]
   ${NAME} script command --file <path> --host <host> [--port <port>] [--shell bash|sh]
 `
@@ -243,6 +329,7 @@ function runInit(argv: string[], io: CliIO): number {
       matcher: { type: "string" },
       timeout: { type: "string" },
       command: { type: "string" },
+      force: { type: "boolean" },
       "dry-run": { type: "boolean" },
     },
     strict: true,
@@ -257,8 +344,10 @@ function runInit(argv: string[], io: CliIO): number {
   let timeout = hookTimeoutFor(config)
   if (values.timeout !== undefined) {
     const parsed = Number(values.timeout)
-    if (!/^\d+$/.test(values.timeout) || parsed < 1 || parsed > 3600) {
-      io.stderr("init: --timeout must be a whole number of seconds (1-3600)\n")
+    if (!/^\d+$/.test(values.timeout) || parsed < 1 || parsed > MAX_HOOK_TIMEOUT_SECONDS) {
+      io.stderr(
+        `init: --timeout must be a whole number of seconds (1-${MAX_HOOK_TIMEOUT_SECONDS})\n`,
+      )
       return 2
     }
     timeout = parsed
@@ -273,17 +362,34 @@ function runInit(argv: string[], io: CliIO): number {
     command: `${base} hook --hook-timeout ${timeout}`,
     timeout,
   }
-  const plan = planInstall(targetPath(Boolean(values.project), directory, io), registration)
+  const dryRun = Boolean(values["dry-run"])
+  const plan = planInstall(targetPath(Boolean(values.project), directory, io), registration, {
+    force: Boolean(values.force),
+  })
   if (plan.action === "refuse") {
+    if (dryRun && plan.discarded !== undefined)
+      printDryRun(io, {
+        command: "init",
+        path: plan.path,
+        action: plan.action,
+        reason: plan.reason,
+        wouldDiscard: plan.discarded,
+        requiresForce: true,
+      })
     io.stderr(`init: ${plan.reason}\n`)
     return 1
   }
-  for (const warning of configWarnings(config, io)) io.stderr(`init: warning: ${warning}\n`)
+  for (const warning of [...configWarnings(config, io), ...matcherWarnings(registration.matcher)])
+    io.stderr(`init: warning: ${warning}\n`)
   if (timeout * 1000 < reviewBudgetMs(config) + HOOK_SAFETY_MARGIN_MS)
     io.stderr(
       `init: warning: a ${timeout}s hook timeout cuts the ${reviewBudgetMs(config)}ms review budget short\n`,
     )
-  return report("init", plan, Boolean(values["dry-run"]), io, registration)
+  if ("discarded" in plan && plan.discarded !== undefined)
+    io.stderr(
+      `init: warning: --force ${dryRun ? "would discard" : "discards"} ${plan.discarded.join(", ")} from the "${HOOK_REGISTRATION_KEY}" entry\n`,
+    )
+  return report("init", [plan], dryRun, io, registration)
 }
 
 function runUninstall(argv: string[], io: CliIO): number {
@@ -292,68 +398,107 @@ function runUninstall(argv: string[], io: CliIO): number {
     options: {
       project: { type: "boolean" },
       directory: { type: "string" },
+      force: { type: "boolean" },
       "dry-run": { type: "boolean" },
     },
     strict: true,
     allowPositionals: false,
   })
   const directory = resolve(io.cwd, values.directory ?? ".")
-  const plan = planUninstall(targetPath(Boolean(values.project), directory, io))
-  if (plan.action === "refuse") {
-    io.stderr(`uninstall: ${plan.reason}\n`)
-    return 1
+  // agy reads project hooks from every folder variant: remove the
+  // registration from whichever of them holds it.
+  const paths = values.project ? projectHooksPaths(directory) : [globalHooksPath(io.home)]
+  const plans = paths.map((path) => planUninstall(path, { force: Boolean(values.force) }))
+  let code = 0
+  const usable: Array<Exclude<HooksPlan, { action: "refuse" }>> = []
+  for (const plan of plans) {
+    if (plan.action === "refuse") {
+      io.stderr(`uninstall: ${plan.reason}\n`)
+      code = 1
+    } else usable.push(plan)
   }
-  return report("uninstall", plan, Boolean(values["dry-run"]), io)
+  const acted = usable.filter((plan) => plan.action !== "absent")
+  const shown = acted.length > 0 ? acted : usable.slice(0, 1)
+  const result = report("uninstall", shown, Boolean(values["dry-run"]), io)
+  if (values.project && acted.length === 0 && usable.length > 0)
+    io.stdout(
+      `uninstall: also checked ${PROJECT_HOOK_DIRS.slice(1)
+        .map((folder) => join(directory, folder, "hooks.json"))
+        .join(", ")}\n`,
+    )
+  return Math.max(code, result)
 }
 
-/** Print the outcome. The rest of hooks.json is never printed (other hooks'
- *  commands may carry credentials): only the reviewer's own entry and the
- *  names of the entries left as they were. */
+function printDryRun(io: CliIO, plan: Record<string, unknown>): void {
+  io.stdout(`${JSON.stringify({ dryRun: true, ...plan }, null, 2)}\n`)
+}
+
+/** Apply and print the outcome. The rest of hooks.json is never printed
+ *  (other hooks' commands may carry credentials): only the reviewer's own
+ *  entry and the names of the entries left as they were. */
 function report(
   verb: "init" | "uninstall",
-  plan: Exclude<HooksPlan, { action: "refuse" }>,
+  plans: Array<Exclude<HooksPlan, { action: "refuse" }>>,
   dryRun: boolean,
   io: CliIO,
   registration?: { matcher: string; command: string; timeout: number },
 ): number {
-  const preserved =
+  const preservedOf = (plan: HooksPlan) =>
     "content" in plan
       ? Object.keys(JSON.parse(plan.content) as Record<string, unknown>).filter(
           (key) => key !== HOOK_REGISTRATION_KEY,
         )
       : []
   if (dryRun) {
-    io.stdout(
-      `${JSON.stringify(
-        {
-          command: verb,
-          dryRun: true,
-          path: plan.path,
-          action: plan.action,
-          ...(registration && plan.action !== "absent"
-            ? { entry: { [HOOK_REGISTRATION_KEY]: registrationEntry(registration) } }
-            : {}),
-          preservedEntries: preserved,
-        },
-        null,
-        2,
-      )}\n`,
-    )
+    const [first] = plans
+    if (first === undefined) return 0
+    printDryRun(io, {
+      command: verb,
+      path: first.path,
+      action: first.action,
+      ...(registration && first.action !== "absent"
+        ? { entry: { [HOOK_REGISTRATION_KEY]: registrationEntry(registration) } }
+        : {}),
+      ...("discarded" in first && first.discarded !== undefined
+        ? { wouldDiscard: first.discarded }
+        : {}),
+      preservedEntries: preservedOf(first),
+      ...(plans.length > 1
+        ? {
+            locations: plans.map((plan) => ({
+              path: plan.path,
+              action: plan.action,
+              preservedEntries: preservedOf(plan),
+            })),
+          }
+        : {}),
+    })
     return 0
   }
-  applyPlan(plan)
-  const messages: Record<HooksPlan["action"], string> = {
-    add: `registered the reviewer hook in ${plan.path}`,
-    update: `updated the reviewer hook in ${plan.path}`,
-    unchanged: `the reviewer hook in ${plan.path} is already up to date`,
-    remove: `removed the reviewer hook from ${plan.path}`,
-    absent: `the reviewer hook is not registered in ${plan.path}`,
-    refuse: "",
+  let code = 0
+  for (const plan of plans) {
+    try {
+      applyPlan(plan)
+    } catch (error) {
+      if (!(error instanceof HooksChangedError)) throw error
+      io.stderr(`${verb}: ${error.message}\n`)
+      code = 1
+      continue
+    }
+    const messages: Record<HooksPlan["action"], string> = {
+      add: `registered the reviewer hook in ${plan.path}`,
+      update: `updated the reviewer hook in ${plan.path}`,
+      unchanged: `the reviewer hook in ${plan.path} is already up to date`,
+      remove: `removed the reviewer hook from ${plan.path}`,
+      absent: `the reviewer hook is not registered in ${plan.path}`,
+      refuse: "",
+    }
+    io.stdout(`${verb}: ${messages[plan.action]}\n`)
+    const preserved = preservedOf(plan)
+    if (preserved.length > 0)
+      io.stdout(`${verb}: other hooks left untouched: ${preserved.join(", ")}\n`)
   }
-  io.stdout(`${verb}: ${messages[plan.action]}\n`)
-  if (preserved.length > 0)
-    io.stdout(`${verb}: other hooks left untouched: ${preserved.join(", ")}\n`)
-  return 0
+  return code
 }
 
 function configWarnings(config: ReviewerConfig, io: CliIO): string[] {
@@ -391,14 +536,15 @@ async function runDoctor(argv: string[], io: CliIO): Promise<number> {
   const config = loadResolvedConfig(undefined, directory, "trusted", ANTIGRAVITY)
   const budget = reviewBudgetMs(config)
 
-  let registered = false
-  for (const [scope, path] of [
-    ["global", globalHooksPath(io.home)],
-    ["project", projectHooksPath(directory)],
-  ] as const) {
+  // agy reads the global file and, from the working directory up to the
+  // repository root, every project folder variant: inspect all of them.
+  const registrations: HookLocation[] = []
+  for (const location of hookLocations(directory, io)) {
+    const { scope, path } = location
     const file = readHooksFile(path)
     if (file.status === "missing") {
-      checks.push({ status: "ok", name: `${scope} hooks`, detail: `${path} does not exist` })
+      if (scope === "global")
+        checks.push({ status: "ok", name: `${scope} hooks`, detail: `${path} does not exist` })
       continue
     }
     if (file.status === "invalid") {
@@ -407,37 +553,32 @@ async function runDoctor(argv: string[], io: CliIO): Promise<number> {
     }
     const found = findRegistration(file.data)
     if (!found.registered) {
-      checks.push({ status: "ok", name: `${scope} hooks`, detail: `not registered in ${path}` })
+      if (scope === "global")
+        checks.push({ status: "ok", name: `${scope} hooks`, detail: `not registered in ${path}` })
       continue
     }
-    registered = true
-    if (found.registration === undefined) {
-      checks.push({
-        status: "fail",
-        name: `${scope} hooks`,
-        detail: `the "${HOOK_REGISTRATION_KEY}" entry in ${path} has an unexpected shape; run init again`,
-      })
-      continue
-    }
-    const { matcher, timeout, command } = found.registration
+    registrations.push(location)
+    checks.push(...registrationChecks(scope, path, found, budget, io))
+  }
+  if (!registrations.some((location) => location.scope === "project"))
     checks.push({
       status: "ok",
-      name: `${scope} hooks`,
-      detail: `registered in ${path} (matcher ${matcher}, timeout ${timeout}s)`,
+      name: "project hooks",
+      detail: `not registered in ${projectHooksPath(directory)} nor in the other folders agy reads (${PROJECT_HOOK_DIRS.join(", ")}) up to ${searchRoot(directory)}`,
     })
-    if (!/\bhook\b/.test(command))
-      checks.push({
-        status: "fail",
-        name: `${scope} hook command`,
-        detail: "the registered command does not run the hook subcommand",
-      })
-    if (timeout * 1000 < budget + HOOK_SAFETY_MARGIN_MS)
-      checks.push({
-        status: "warn",
-        name: `${scope} hook timeout`,
-        detail: `${timeout}s is shorter than the ${budget}ms review budget plus margin; reviews will be cut to ${Math.max(0, timeout * 1000 - HOOK_SAFETY_MARGIN_MS)}ms (run init again to refresh it)`,
-      })
-  }
+  if (registrations.length > 1)
+    checks.push({
+      status: "warn",
+      name: "duplicate registration",
+      detail: `the reviewer hook is registered ${registrations.length} times (${registrations.map((location) => location.path).join(", ")}); agy runs every registration, so each tool call is reviewed more than once. Keep one and uninstall the others`,
+    })
+  for (const location of registrations.filter((entry) => !entry.managed))
+    checks.push({
+      status: "warn",
+      name: "unmanaged registration",
+      detail: `${location.path} is not where init writes (${projectHooksPath(directory)} or ${globalHooksPath(io.home)}); remove it with \`${NAME} uninstall --project --directory ${dirname(dirname(location.path))}\` if it is stale`,
+    })
+  const registered = registrations.length > 0
   if (!registered)
     checks.push({
       status: "fail",
@@ -494,6 +635,225 @@ async function runDoctor(argv: string[], io: CliIO): Promise<number> {
     for (const check of checks)
       io.stdout(`${check.status.toUpperCase().padEnd(4)} ${check.name}: ${check.detail}\n`)
   return checks.some((check) => check.status === "fail") ? 1 : 0
+}
+
+interface HookLocation {
+  scope: "global" | "project"
+  path: string
+  /** A location `init` writes (and `doctor` points the user to). */
+  managed: boolean
+}
+
+/** The repository root above `directory` (a folder holding `.git`), or `/`. */
+function searchRoot(directory: string): string {
+  for (let dir = directory; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git")) || dirname(dir) === dir) return dir
+  }
+}
+
+/** Every hooks.json agy may read for a session in `directory`. */
+function hookLocations(directory: string, io: CliIO): HookLocation[] {
+  const locations: HookLocation[] = [
+    { scope: "global", path: globalHooksPath(io.home), managed: true },
+  ]
+  const root = searchRoot(directory)
+  for (let dir = directory; ; dir = dirname(dir)) {
+    for (const path of projectHooksPaths(dir))
+      locations.push({
+        scope: "project",
+        path,
+        managed: dir === directory && path === projectHooksPath(directory),
+      })
+    if (dir === root || dirname(dir) === dir) break
+  }
+  return locations
+}
+
+/** Whether a registration actually protects: shape, enabled, command,
+ *  timeout and matcher. */
+function registrationChecks(
+  scope: HookLocation["scope"],
+  path: string,
+  found: Extract<FoundRegistration, { registered: true }>,
+  budget: number,
+  io: CliIO,
+): Check[] {
+  if (found.registration === undefined)
+    return [
+      {
+        status: "fail",
+        name: `${scope} hooks`,
+        detail: `the "${HOOK_REGISTRATION_KEY}" entry in ${path} has an unexpected shape; run init again`,
+      },
+    ]
+  const { matcher, timeout, command } = found.registration
+  const checks: Check[] = [
+    {
+      status: "ok",
+      name: `${scope} hooks`,
+      detail: `registered in ${path} (matcher ${matcher}, timeout ${timeout}s)`,
+    },
+  ]
+  if (found.disabled)
+    checks.push({
+      status: "warn",
+      name: `${scope} hook enabled`,
+      detail: `the entry in ${path} sets "enabled": false; agy skips it and nothing is reviewed`,
+    })
+  checks.push(...commandChecks(scope, command, timeout, io))
+  if (timeout * 1000 < budget + HOOK_SAFETY_MARGIN_MS)
+    checks.push({
+      status: "warn",
+      name: `${scope} hook timeout`,
+      detail: `${timeout}s is shorter than the ${budget}ms review budget plus margin; reviews will be cut to ${Math.max(0, timeout * 1000 - HOOK_SAFETY_MARGIN_MS)}ms (run init again to refresh it)`,
+    })
+  checks.push(...matcherChecks(scope, matcher))
+  return checks
+}
+
+function commandChecks(
+  scope: HookLocation["scope"],
+  command: string,
+  timeout: number,
+  io: CliIO,
+): Check[] {
+  const name = `${scope} hook command`
+  const checks: Check[] = []
+  if (!/(^|\s)hook(\s|$)/.test(command))
+    checks.push({
+      status: "fail",
+      name,
+      detail: "the registered command does not run the hook subcommand",
+    })
+  const embedded = /(?:^|\s)--hook-timeout(?:=|\s+)(\d+)(?:\s|$)/.exec(command)
+  const hookTimeout = embedded ? Number(embedded[1]) : DEFAULT_HOOK_TIMEOUT_SECONDS
+  if (hookTimeout > timeout)
+    checks.push({
+      status: "fail",
+      name: `${scope} hook timeout`,
+      detail: `the command's --hook-timeout (${hookTimeout}s${embedded ? "" : ", the default"}) is longer than the registration's timeout (${timeout}s): agy kills the hook before its own deadline; run init again`,
+    })
+  else if (hookTimeout < timeout)
+    checks.push({
+      status: "warn",
+      name: `${scope} hook timeout`,
+      detail: `the command's --hook-timeout (${hookTimeout}s${embedded ? "" : ", the default"}) differs from the registration's timeout (${timeout}s); reviews stop early. Run init again`,
+    })
+  const form = parseInitCommand(command)
+  if (form === undefined) {
+    checks.push({
+      status: "warn",
+      name,
+      detail: "custom command, not verified (it does not have the form init writes)",
+    })
+    return checks
+  }
+  const executable = findExecutable(form.executable, io.env.PATH)
+  if (executable === undefined)
+    checks.push({
+      status: "fail",
+      name,
+      detail: `${form.executable} does not exist or is not executable${isAbsolute(form.executable) ? "" : " on this PATH"}`,
+    })
+  if (form.script !== undefined && !isFile(form.script))
+    checks.push({ status: "fail", name, detail: `${form.script} does not exist` })
+  if (executable !== undefined && (form.script === undefined || isFile(form.script)))
+    checks.push({
+      status: "ok",
+      name,
+      detail: `runs ${[executable, form.script].filter(Boolean).join(" ")}`,
+    })
+  return checks
+}
+
+function matcherChecks(scope: HookLocation["scope"], matcher: string): Check[] {
+  const name = `${scope} hook matcher`
+  const invalid = validateMatcher(matcher)
+  if (invalid !== undefined) return [{ status: "fail", name, detail: invalid }]
+  const uncovered = uncoveredRiskTools(matcher)
+  const essential = uncovered.filter((tool) => tool.essential)
+  const checks: Check[] = []
+  if (essential.length > 0)
+    checks.push({
+      status: "fail",
+      name,
+      detail: `${matcher} does not match ${essential.map((tool) => tool.name).join(", ")}: shell commands or file writes are never reviewed. Run init again (the default matches every tool)`,
+    })
+  else if (uncovered.length > 0)
+    checks.push({
+      status: "warn",
+      name,
+      detail: `${matcher} leaves ${uncovered.map((tool) => tool.name).join(", ")} unreviewed`,
+    })
+  else
+    checks.push({
+      status: "ok",
+      name,
+      detail: `${matcher} covers the ${KNOWN_RISK_TOOLS.length} known risk tools`,
+    })
+  for (const warning of matcherWarnings(matcher).filter((text) => text.includes("RE2")))
+    checks.push({ status: "warn", name, detail: warning })
+  return checks
+}
+
+/** The executable and script of a command in the form init writes
+ *  (`<exe> [<script>] hook --hook-timeout <n>`, each part single-quoted or a
+ *  plain word); undefined for any other command. */
+export function parseInitCommand(
+  command: string,
+): { executable: string; script?: string } | undefined {
+  const TOKEN = /'((?:[^']|'\\'')*)'|([A-Za-z0-9_@%+=:,./-]+)/y
+  const tokens: string[] = []
+  let i = 0
+  while (i < command.length) {
+    if (command[i] === " ") {
+      i++
+      continue
+    }
+    TOKEN.lastIndex = i
+    const match = TOKEN.exec(command)
+    if (!match) return undefined
+    i = TOKEN.lastIndex
+    if (i < command.length && command[i] !== " ") return undefined
+    tokens.push(match[1] !== undefined ? match[1].replace(/'\\''/g, "'") : match[2]!)
+  }
+  const tail = tokens.slice(-3)
+  if (tail[0] !== "hook" || tail[1] !== "--hook-timeout" || !/^\d+$/.test(tail[2] ?? ""))
+    return undefined
+  const [executable, script, ...extra] = tokens.slice(0, -3)
+  if (executable === undefined || extra.length > 0) return undefined
+  if (executable.includes("/") && !isAbsolute(executable)) return undefined
+  if (script === undefined) return { executable }
+  return isAbsolute(script) ? { executable, script } : undefined
+}
+
+function findExecutable(name: string, path: string | undefined): string | undefined {
+  const candidates = name.includes("/")
+    ? isAbsolute(name)
+      ? [name]
+      : []
+    : (path ?? "")
+        .split(delimiter)
+        .filter((dir) => isAbsolute(dir))
+        .map((dir) => join(dir, name))
+  for (const candidate of candidates) {
+    try {
+      if (!statSync(candidate).isFile()) continue
+      accessSync(candidate, fsConstants.X_OK)
+      return candidate
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+function isFile(path: string): boolean {
+  try {
+    return isAbsolute(path) && statSync(path).isFile()
+  } catch {
+    return false
+  }
 }
 
 // --- script ------------------------------------------------------------------------
@@ -574,22 +934,42 @@ function processIO(): CliIO {
   }
 }
 
-function probeAgyVersion(): Promise<string | undefined> {
+/** `<command> --version`, first line. Resolves within `timeoutMs` whatever
+ *  happens: a child that hangs is killed, and a descendant that keeps the
+ *  pipe open (a daemon agy starts) is not waited for once the child exits. */
+export function probeAgyVersion(command = "agy", timeoutMs = 5_000): Promise<string | undefined> {
   return new Promise((done) => {
     let output = ""
-    let child
+    let settled = false
+    let child: ChildProcess | undefined
+    const firstLine = () => output.trim().split("\n")[0]?.trim() || undefined
+    const finish = (value: string | undefined) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (child !== undefined) {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+        child.stdout?.destroy()
+        child.unref()
+      }
+      done(value)
+    }
+    const timer = setTimeout(() => finish(undefined), timeoutMs)
     try {
-      child = spawn("agy", ["--version"], { stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 })
+      child = spawn(command, ["--version"], { stdio: ["ignore", "pipe", "ignore"] })
     } catch {
-      done(undefined)
+      finish(undefined)
       return
     }
     child.stdout?.on("data", (chunk: Buffer) => {
       if (output.length < 1_000) output += chunk.toString("utf8")
     })
-    child.on("error", () => done(undefined))
-    child.on("close", (code) =>
-      done(code === 0 && output.trim() ? output.trim().split("\n")[0] : undefined),
-    )
+    child.on("error", () => finish(undefined))
+    child.on("exit", (code) => {
+      // Give the pipe a moment to drain, then stop waiting for "close".
+      if (code !== 0) finish(undefined)
+      else setTimeout(() => finish(firstLine()), 100)
+    })
+    child.on("close", (code) => finish(code === 0 ? firstLine() : undefined))
   })
 }

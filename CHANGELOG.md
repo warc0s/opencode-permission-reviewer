@@ -18,14 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a malformed global file. `policyRules` from the shared file and the harness
   global file are concatenated instead of replaced.
 - Antigravity CLI (`agy`) adapter, in development and not yet published: a
-  `PreToolUse` hook that reviews risky tool calls with the same engine and
-  answers `auto_approve`, `deny`, or `force_ask`. It supports System One reviewer
-  models only and keeps no state between calls. See the README.
+  `PreToolUse` hook that reviews every tool call except a short list of
+  read-only tools with the same engine and answers `auto_approve`, `deny`, or
+  `force_ask`. It supports System One reviewer models only and keeps no state
+  between calls. See the README.
 - `ARCHITECTURE.md` describing the engine, the host ports, harness
   profiles, and how to add a harness.
 
 ### Changed
 
+- A trusted configuration layer that holds a value of the wrong type for a
+  security setting, a misplaced or unknown `harnesses` entry, or a home
+  directory that is unset or relative now degrades the run (no automatic
+  approval) instead of silently falling back to defaults. Trusted paths are
+  never resolved against the working directory.
+- JSONC configuration files with many trailing commas parse in linear time.
 - The review engine reads harness names, config paths, the default audit path,
   and CLI names from a harness profile instead of hardcoding OpenCode. OpenCode
   paths, the reviewer prompt, and behavior are unchanged; existing

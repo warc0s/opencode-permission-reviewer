@@ -114,12 +114,11 @@ describe("init", () => {
     expect(JSON.stringify(data["permission-reviewer"])).toContain("--hook-timeout 90")
     expect(statSync(path).mode & 0o777).toBe(0o640)
     expect(out.join("")).toContain("other hooks left untouched: formatter")
-    // Re-running with a different matcher updates only our entry.
+    // Re-running with a different matcher updates only our entry (the
+    // default now matches every tool).
     expect(await cli(["init"])).toBe(0)
     expect(readJson(path).formatter).toEqual(other.formatter)
-    expect(JSON.stringify(readJson(path)["permission-reviewer"])).toContain(
-      "run_command|write_file",
-    )
+    expect(JSON.stringify(readJson(path)["permission-reviewer"])).toContain('"matcher":"*"')
   })
 
   test("refuses to overwrite malformed JSON, non-objects and symlinks", async () => {
@@ -226,7 +225,10 @@ describe("doctor", () => {
     const global = join(home, "agy-global.jsonc")
     writeFileSync(global, JSON.stringify({ model: "typesafe-ai/jev" }))
     setGlobalConfigPathForTests(global)
-    await cli(["init"])
+    // doctor now verifies the registered executable and script exist, so the
+    // registration must point at real ones.
+    const selfCommand = `${shellQuote(process.execPath)} ${shellQuote(resolve(import.meta.dir, "../src/cli.ts"))}`
+    await cli(["init"], { selfCommand })
     out = []
     const code = await cli(["doctor"], { env: { TYPESAFE_API_KEY: "sk-secret-value-123" } })
     const text = out.join("")

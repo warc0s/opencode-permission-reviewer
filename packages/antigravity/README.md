@@ -31,6 +31,11 @@ becomes an approval: invalid input, an unloadable or degraded configuration, a
 missing API key, a reviewer error, and the review deadline all take the
 failure-safe route. The hook answers `deny` on its own before agy's timeout.
 
+The default matcher is `*`: every tool reaches the hook, a short list of
+read-only tools is handed back to agy's own policy without review, and
+everything else, unknown tools included, is reviewed. Writes to the reviewer's
+or agy's own control files are never approved automatically.
+
 ## Usage from source
 
 Requires Bun, agy, and a System One reviewer model with its API key exported in

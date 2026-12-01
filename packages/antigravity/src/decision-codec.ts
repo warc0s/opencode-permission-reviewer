@@ -1,4 +1,6 @@
+import { redactSecrets } from "@permission-reviewer/core/redact.ts"
 import type { ReviewExecutionResult } from "@permission-reviewer/core/types.ts"
+import { PASSTHROUGH_TOOLS } from "./tool-coverage.ts"
 
 /**
  * agy PreToolUse decisions:
@@ -10,17 +12,30 @@ import type { ReviewExecutionResult } from "@permission-reviewer/core/types.ts"
  *   permits (a stored "Always Allow", or a command Auto mode considers safe)
  *   runs without any prompt.
  *
- * The reviewer emits only the first three. An escalation means the reviewer
+ * A review emits only the first three. An escalation means the reviewer
  * could not approve the call, so it must reach a human: `ask` would let agy
  * run it unprompted (verified against agy 1.5.21), which makes it unusable as
- * the escalation answer. `allow` would NOT approve anything, so it is never
- * used to mean "approved".
+ * the escalation answer.
  */
-export type HookDecisionKind = "auto_approve" | "deny" | "force_ask"
+export type ReviewDecisionKind = "auto_approve" | "deny" | "force_ask"
+
+/**
+ * agy's `allow`, used for one thing only: handing a read-only tool from
+ * PASSTHROUGH_TOOLS back to agy without a review. It is NEVER an approval (it
+ * approves nothing, agy's policy still applies) and NEVER an escalation (it
+ * does not reach a human). Only `passthroughDecision` produces it.
+ */
+export type PassthroughDecisionKind = "allow"
+
+export type HookDecisionKind = ReviewDecisionKind | PassthroughDecisionKind
 
 export interface HookDecision {
   decision: HookDecisionKind
   reason: string
+}
+
+export interface ReviewHookDecision extends HookDecision {
+  decision: ReviewDecisionKind
 }
 
 const MAX_REASON_CHARS = 2_000
@@ -30,10 +45,20 @@ const PREFIX = "Permission reviewer: "
  *  escalate → force_ask (a human decides). */
 export function encodeDecision(
   result: Pick<ReviewExecutionResult, "kind" | "reason">,
-): HookDecision {
-  const decision: HookDecisionKind =
+): ReviewHookDecision {
+  const decision: ReviewDecisionKind =
     result.kind === "allow" ? "auto_approve" : result.kind === "deny" ? "deny" : "force_ask"
   return { decision, reason: boundReason(result.reason) }
+}
+
+/** The passthrough answer for a read-only tool, by exact name; undefined for
+ *  every other tool (those are reviewed). */
+export function passthroughDecision(toolName: string): HookDecision | undefined {
+  if (!PASSTHROUGH_TOOLS.has(toolName)) return undefined
+  return {
+    decision: "allow",
+    reason: boundReason(`${toolName} is read-only; left to Antigravity's own policy.`),
+  }
 }
 
 /** Serialized decision: exactly one JSON object, newline-terminated. */
@@ -43,11 +68,21 @@ export function serializeDecision(decision: HookDecision): string {
 
 /** Last-resort decision for paths that cannot consult the configuration (the
  *  process watchdog). Blocking is the only answer that is safe without it. */
-export function emergencyDecision(reason: string): HookDecision {
+export function emergencyDecision(reason: string): ReviewHookDecision {
   return { decision: "deny", reason: boundReason(reason) }
 }
 
+/** C0 and C1 controls, DEL, the Unicode line/paragraph separators and the
+ *  bidi marks and overrides: none may reach the terminal of the human reading
+ *  the reason (part of it can be text the agent chose, such as a Cwd). */
+const UNSAFE_CHARS =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g
+
 function boundReason(reason: string): string {
-  const flat = `${PREFIX}${reason}`.replace(/[\r\n]+/g, " ").trim()
+  const flat = redactSecrets(`${PREFIX}${reason}`)
+    .replace(UNSAFE_CHARS, " ")
+    .replace(/ {2,}/g, " ")
+    .trim()
   return flat.length <= MAX_REASON_CHARS ? flat : `${flat.slice(0, MAX_REASON_CHARS - 1)}…`
 }

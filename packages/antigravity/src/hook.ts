@@ -24,8 +24,8 @@ import type {
   ReviewerConfig,
 } from "@permission-reviewer/core/types.ts"
 import { buildAuditRecord } from "./audit-record.ts"
-import { encodeDecision, type HookDecision } from "./decision-codec.ts"
-import { parseHookPayload } from "./hook-payload.ts"
+import { encodeDecision, passthroughDecision, type HookDecision } from "./decision-codec.ts"
+import { parseHookPayload, type ParsedHookPayload } from "./hook-payload.ts"
 import {
   normalizeAntigravityToolCall,
   type NormalizedAntigravityRequest,
@@ -52,6 +52,21 @@ import { createAntigravityContextReader } from "./transcript-reader.ts"
 
 /** agy's default hook timeout when the registration does not set one. */
 export const DEFAULT_HOOK_TIMEOUT_SECONDS = 30
+
+/** Longest hook timeout accepted (`--hook-timeout`, `init --timeout`). */
+export const MAX_HOOK_TIMEOUT_SECONDS = 3600
+
+/** A whole number of seconds in 1..MAX_HOOK_TIMEOUT_SECONDS; anything else
+ *  (NaN, Infinity, fractions, out of range) is agy's default. A deadline must
+ *  always exist. */
+export function normalizeHookTimeoutSeconds(value: number | undefined): number {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_HOOK_TIMEOUT_SECONDS
+    ? value
+    : DEFAULT_HOOK_TIMEOUT_SECONDS
+}
 
 /** Time kept between the internal deadline and agy's kill: process start-up,
  *  audit append and writing the decision. */
@@ -85,6 +100,22 @@ export interface RunHookOptions {
   audit?: ((record: ReviewAuditRecord) => Promise<void>) | null | undefined
   log?: ((message: string, details?: unknown) => void) | undefined
   newID?: (() => string) | undefined
+  /** The input already parsed (decideHook parses it once). */
+  parsed?: ParsedHookPayload | undefined
+  /** Filled in as the review progresses, so the process watchdog can audit
+   *  its own answer without loading the configuration again. */
+  progress?: HookProgress | undefined
+}
+
+export interface HookProgress {
+  reviewID?: string
+  generation?: string
+  config?: ReviewerConfig
+  action?: { tool: string; args: Record<string, unknown> }
+  state?: () => {
+    normalized: NormalizedAntigravityRequest | undefined
+    envelope: ReviewEnvelope | undefined
+  }
 }
 
 export interface HookOutcome {
@@ -102,13 +133,20 @@ export async function runHook(options: RunHookOptions): Promise<HookOutcome> {
       console.error(`[${ANTIGRAVITY.cliName}] ${message}`, details ?? ""))
   const reviewID = newID()
   const generation = newID()
-  const hookTimeoutMs =
-    Math.max(1, options.hookTimeoutSeconds ?? DEFAULT_HOOK_TIMEOUT_SECONDS) * 1000
+  const hookTimeoutMs = normalizeHookTimeoutSeconds(options.hookTimeoutSeconds) * 1000
   const hookDeadline = startedAt + hookTimeoutMs - HOOK_SAFETY_MARGIN_MS
 
-  const parsed = options.input.ok
-    ? parseHookPayload(options.input.text)
-    : { ok: false as const, reason: options.input.reason }
+  const parsed =
+    options.parsed ??
+    (options.input.ok
+      ? parseHookPayload(options.input.text)
+      : { ok: false as const, reason: options.input.reason })
+  const progress = options.progress
+  if (progress) {
+    progress.reviewID = reviewID
+    progress.generation = generation
+    if (parsed.ok) progress.action = { tool: parsed.payload.toolCall.name, args: parsed.args }
+  }
 
   // Without a config the escalation mode is unknown: deny is the only
   // disposition that is safe for every setting. An unparseable payload names
@@ -124,6 +162,7 @@ export async function runHook(options: RunHookOptions): Promise<HookOutcome> {
   } catch (error) {
     configError = formatFailureReason("reviewer configuration", error)
   }
+  if (progress) progress.config = config
 
   const fail = (reason: string, category: EscalationCategory = "general") =>
     applyEscalationDisposition(
@@ -135,6 +174,7 @@ export async function runHook(options: RunHookOptions): Promise<HookOutcome> {
   let result: ReviewExecutionResult
   let normalized: NormalizedAntigravityRequest | undefined
   let envelope: ReviewEnvelope | undefined
+  if (progress) progress.state = () => ({ normalized, envelope })
   if (!parsed.ok) {
     result = fail(`The hook input could not be reviewed: ${parsed.reason}.`)
   } else if (configError !== undefined) {
@@ -146,11 +186,11 @@ export async function runHook(options: RunHookOptions): Promise<HookOutcome> {
     } else {
       const attempt = new ReviewAttempt(generation, budget, now, () => reviewID)
       try {
-        const current = normalizeAntigravityToolCall(parsed, {
-          reviewID,
-          generation,
-          hostVersion: "unknown",
-        })
+        const current = normalizeAntigravityToolCall(
+          parsed,
+          { reviewID, generation, hostVersion: "unknown" },
+          { home: options.home },
+        )
         normalized = current
         const request = current.request
         const reader = createAntigravityContextReader(parsed.payload, options.home)
@@ -173,6 +213,14 @@ export async function runHook(options: RunHookOptions): Promise<HookOutcome> {
                 worktree: current.worktree,
                 config,
               })
+              // Conversation evidence the reviewer cannot rely on (the transcript
+              // contradicting the host) blocks an approval like an incomplete action.
+              const transcriptReasons = reader.context().incompleteReasons ?? []
+              for (const reason of transcriptReasons) {
+                if (!current.incompleteReasons.includes(reason))
+                  current.incompleteReasons.push(reason)
+                current.actionEvidenceComplete = false
+              }
               envelope.actionEvidenceComplete =
                 envelope.actionEvidenceComplete !== false && current.actionEvidenceComplete
               return envelope
@@ -253,4 +301,66 @@ function enforceApprovalInvariants(
   if (!normalized.actionEvidenceComplete || envelope.actionEvidenceComplete === false)
     return fail("Automatic approval is blocked: the reviewer did not see the complete action.")
   return result
+}
+
+/**
+ * The hook's answer for one invocation. A tool in PASSTHROUGH_TOOLS (exact
+ * name, valid payload) is handed back to agy at once with `allow`: no config,
+ * evidence, model or audit. Everything else, including unknown tools and any
+ * payload that does not parse, goes through runHook.
+ */
+export async function decideHook(options: RunHookOptions): Promise<HookDecision> {
+  const parsed = options.input.ok ? parseHookPayload(options.input.text) : undefined
+  if (parsed?.ok) {
+    const passthrough = passthroughDecision(parsed.payload.toolCall.name)
+    if (passthrough !== undefined) return passthrough
+  }
+  return (await runHook(parsed === undefined ? options : { ...options, parsed })).decision
+}
+
+/**
+ * Best-effort audit record for the watchdog's answer, written after that
+ * answer is on stdout: it cannot delay or change it. Reuses what runHook
+ * already loaded; the trusted config is read here only when runHook never got
+ * that far (for instance, stdin never arrived). Never throws.
+ */
+export async function auditWatchdogDecision(
+  progress: HookProgress,
+  decision: HookDecision,
+  options: {
+    startedAt: number
+    now?: (() => number) | undefined
+    log?: ((message: string, details?: unknown) => void) | undefined
+    loadConfig?: ((directory: string | undefined) => ReviewerConfig) | undefined
+    audit?: ((record: ReviewAuditRecord) => Promise<void>) | undefined
+  },
+): Promise<void> {
+  const log = options.log ?? (() => {})
+  try {
+    const config =
+      progress.config ??
+      (
+        options.loadConfig ??
+        ((directory: string | undefined) =>
+          loadResolvedConfig(undefined, directory, "trusted", ANTIGRAVITY))
+      )(undefined)
+    const audit = options.audit ?? createAuditWriter(config, log, ANTIGRAVITY.defaultAuditPath)
+    if (!audit) return
+    const state = progress.state?.()
+    const record = buildAuditRecord({
+      reviewID: progress.reviewID ?? randomUUID(),
+      generation: progress.generation ?? randomUUID(),
+      startedAt: options.startedAt,
+      now: (options.now ?? Date.now)(),
+      config,
+      result: { kind: "deny", reason: decision.reason, decisionSource: "failure-safe" },
+      decision,
+      normalized: state?.normalized,
+      envelope: state?.envelope,
+      action: progress.action,
+    })
+    await audit(record)
+  } catch (error) {
+    log("watchdog audit record failed", formatFailureReason("audit", error))
+  }
 }

@@ -32,18 +32,30 @@ export function parseJsoncStrict(text: string): Record<string, unknown> {
 
 /** Strip JSONC comments and trailing commas while preserving string contents.
  *  Trailing commas are handled in the same pass as comments (both are
- *  string-aware), so a `,}` inside a string value is never corrupted. */
+ *  string-aware), so a `,}` inside a string value is never corrupted.
+ *
+ *  Linear in the input: output characters are collected in an array and a
+ *  trailing comma is dropped by truncating that array at the remembered index
+ *  of the comma, instead of slicing a growing string (which made a file full
+ *  of trailing commas quadratic to load). */
 export function stripCommentsAndTrailingCommas(input: string): string {
-  let out = ""
+  const out: string[] = []
   let i = 0
   const len = input.length
   // Tracks the last non-whitespace character appended to `out`. Used to detect
   // trailing commas: when we encounter `}` or `]`, we check if the last real
   // character was `,` and remove it.
   let lastReal = ""
+  // Index in `out` of the comma that set `lastReal`. Only " \t\n\r" can follow
+  // it in `out` (anything else would have replaced `lastReal`), so it is the
+  // last comma of the output, exactly what a backward scan would find.
+  let lastCommaAt = -1
   const append = (ch: string) => {
-    out += ch
-    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") lastReal = ch
+    out.push(ch)
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") {
+      lastReal = ch
+      if (ch === ",") lastCommaAt = out.length - 1
+    }
   }
 
   while (i < len) {
@@ -84,12 +96,10 @@ export function stripCommentsAndTrailingCommas(input: string): string {
     }
 
     // Structural close: if the last real character was a trailing comma,
-    // remove it before appending the closing brace/bracket.
+    // remove it (and the whitespace after it) before appending the closing
+    // brace/bracket.
     if ((ch === "}" || ch === "]") && lastReal === ",") {
-      // Walk back over the comma (and any whitespace after it in `out`).
-      let j = out.length - 1
-      while (j >= 0 && out[j] !== ",") j -= 1
-      if (j >= 0) out = out.slice(0, j)
+      out.length = lastCommaAt
       lastReal = ""
     }
 
@@ -97,5 +107,5 @@ export function stripCommentsAndTrailingCommas(input: string): string {
     i += 1
   }
 
-  return out
+  return out.join("")
 }

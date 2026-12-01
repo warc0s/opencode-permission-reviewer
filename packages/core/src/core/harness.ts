@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import type { HarnessID } from "./contracts.ts"
 
 /**
@@ -26,7 +26,8 @@ export interface HarnessProfile {
   readonly displayName: string
   /** Command the user runs for this harness's CLI. */
   readonly cliName: string
-  /** Harness-owned trusted global config file (absolute). */
+  /** Harness-owned trusted global config file: absolute, or `~/…` (never read)
+   *  when the home directory is not an absolute path. */
   readonly globalConfigPath: (home?: string) => string
   /** Harness-owned project config inside `directory` (untrusted: may only harden). */
   readonly projectConfigPath: (directory: string) => string
@@ -34,9 +35,20 @@ export interface HarnessProfile {
   readonly defaultAuditPath: string
 }
 
+/** Anchor for the trusted per-user config paths. A home that is not an
+ *  absolute path (Node returns "" for `HOME=`, and a relative `HOME` is taken
+ *  verbatim) would make `join` produce a path relative to the working
+ *  directory, usually the repository under review, which would then be read as
+ *  a TRUSTED layer. Such a home yields the literal, still relative `~` instead:
+ *  messages stay readable, and the loader refuses every non-absolute trusted
+ *  path (degrading the config) instead of reading it. */
+function trustedHome(home: string): string {
+  return isAbsolute(home) ? home : "~"
+}
+
 const opencodePaths = {
   globalConfigPath: (home: string = homedir()) =>
-    join(home, ".config", "opencode", "permission-reviewer.jsonc"),
+    join(trustedHome(home), ".config", "opencode", "permission-reviewer.jsonc"),
   projectConfigPath: (directory: string) =>
     join(directory, ".opencode", "permission-reviewer.jsonc"),
   defaultAuditPath: "~/.local/share/opencode/permission-reviewer-audit.jsonl",
@@ -62,7 +74,7 @@ export const ANTIGRAVITY: HarnessProfile = Object.freeze({
   displayName: "Antigravity",
   cliName: "antigravity-permission-reviewer",
   globalConfigPath: (home: string = homedir()) =>
-    join(home, ".gemini", "config", "permission-reviewer.jsonc"),
+    join(trustedHome(home), ".gemini", "config", "permission-reviewer.jsonc"),
   projectConfigPath: (directory: string) => join(directory, ".agents", "permission-reviewer.jsonc"),
   defaultAuditPath: "~/.local/share/permission-reviewer/audit.jsonl",
 })
@@ -80,7 +92,7 @@ export function harnessProfile(id: HarnessID): HarnessProfile {
 
 /** Trusted config shared by every harness (`harnesses.<family>` holds overrides). */
 export function sharedConfigPath(home: string = homedir()): string {
-  return join(home, ".config", "permission-reviewer", "config.jsonc")
+  return join(trustedHome(home), ".config", "permission-reviewer", "config.jsonc")
 }
 
 /** Harness-neutral project config (untrusted: may only harden, like the harness one). */

@@ -1,6 +1,6 @@
-import type { ReviewAuditRecord } from "../types.ts"
+import type { ReviewAuditRecord } from "@permission-reviewer/core/types.ts"
 import type { OpenCodeCapabilities } from "./adapter.ts"
-import type { ReviewUiStatus } from "../ui-protocol.ts"
+import type { ReviewUiStatus } from "@permission-reviewer/core/ui-protocol.ts"
 
 export interface ClientResponse<T> {
   data?: T

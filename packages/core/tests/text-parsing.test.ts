@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { extractJsonFromText, parseDecisionFromText } from "../src/decision.ts"
-import { decision } from "./core-helpers.ts"
+import { decision } from "./helpers.ts"
 
 const valid = decision("allow")
 const deny = decision("deny")

@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { antigravityBrainDir } from "../src/antigravity/paths.ts"
+import { antigravityBrainDir } from "../src/paths.ts"
 
 export const FIXTURES = join(import.meta.dir, "fixtures", "antigravity")
 export const CONVERSATION_ID = "d7476a88-2d05-4fa4-a342-6724f27a20c7"

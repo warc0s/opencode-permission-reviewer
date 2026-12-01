@@ -12,13 +12,13 @@
 // so it never evaluates the server engine. handlePermissionReply keeps taking
 // the raw V1 event and translates it to the neutral notifyResolvedExternally.
 
-import { ReviewCoordinator } from "./core/review-coordinator.ts"
-import type { AskDecisionSource } from "./context/ask-decisions.ts"
+import { ReviewCoordinator } from "@permission-reviewer/core/core/review-coordinator.ts"
+import type { AskDecisionSource } from "@permission-reviewer/core/context/ask-decisions.ts"
 import { extractPermissionReply } from "./opencode/event-normalizer.ts"
-import type { EvidenceProvider } from "./evidence/provider.ts"
+import type { EvidenceProvider } from "@permission-reviewer/core/evidence/provider.ts"
 import type { RuntimeContext } from "./opencode/types.ts"
 import { createV1ReviewHost } from "./opencode/v1/review-host.ts"
-import type { ReviewerConfig } from "./types.ts"
+import type { ReviewerConfig } from "@permission-reviewer/core/types.ts"
 
 export class ApprovalReviewerRuntime extends ReviewCoordinator {
   constructor(

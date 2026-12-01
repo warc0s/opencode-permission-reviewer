@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client"
 import { setupWithServices } from "../src/opencode/v2/server.ts"
 import { normalizeV2Permission } from "../src/opencode/v2/permission-codec.ts"
-import type { ReviewExecutionResult } from "../src/types.ts"
+import type { ReviewExecutionResult } from "@permission-reviewer/core/types.ts"
 import { config, decision } from "./helpers.ts"
 
 type Input = Parameters<typeof normalizeV2Permission>[0] & { message?: string }

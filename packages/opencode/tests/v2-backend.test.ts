@@ -5,9 +5,9 @@ import { pathToFileURL } from "node:url"
 import type { OpenCodeClient } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
 import { V2ReviewerBackend } from "../src/opencode/v2/reviewer-backend.ts"
-import { DEFAULT_CONFIG } from "../src/config.ts"
-import { ReviewAttempt } from "../src/core/review-attempt.ts"
-import type { ReviewEnvelope, ReviewerConfig } from "../src/types.ts"
+import { DEFAULT_CONFIG } from "@permission-reviewer/core/config.ts"
+import { ReviewAttempt } from "@permission-reviewer/core/core/review-attempt.ts"
+import type { ReviewEnvelope, ReviewerConfig } from "@permission-reviewer/core/types.ts"
 import { config, decision, request } from "./helpers.ts"
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]

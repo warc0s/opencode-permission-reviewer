@@ -3,7 +3,7 @@ import type { TuiPluginApi, TuiPluginMeta } from "@opencode-ai/plugin/tui"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { setGlobalConfigPathForTests } from "../src/config/loader.ts"
+import { setGlobalConfigPathForTests } from "@permission-reviewer/core/config/loader.ts"
 import { request } from "./helpers.ts"
 import { testRender, tui } from "./tui-loader.ts"
 

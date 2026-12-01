@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { enrichGitEvidence } from "../src/git-evidence.ts"
-import { request } from "./core-helpers.ts"
+import { request } from "./helpers.ts"
 
 const execFileAsync = promisify(execFile)
 const temporaryDirectories: string[] = []

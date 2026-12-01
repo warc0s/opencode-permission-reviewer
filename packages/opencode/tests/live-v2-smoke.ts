@@ -1,7 +1,7 @@
 import { homedir } from "node:os"
 import { OpenCode } from "@opencode/client"
-import { splitModel } from "../src/config.ts"
-import type { ReviewAuditRecord } from "../src/types.ts"
+import { splitModel } from "@permission-reviewer/core/config.ts"
+import type { ReviewAuditRecord } from "@permission-reviewer/core/types.ts"
 
 const baseUrl = process.argv[2] ?? "http://127.0.0.1:4096"
 const directory =

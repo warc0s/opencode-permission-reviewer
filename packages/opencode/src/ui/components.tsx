@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { Show } from "solid-js"
 import type { ColorInput } from "@opentui/core"
-import type { ReviewUiStatus } from "../ui-protocol.ts"
+import type { ReviewUiStatus } from "@permission-reviewer/core/ui-protocol.ts"
 
 export interface ReviewTheme {
   backgroundPanel: ColorInput

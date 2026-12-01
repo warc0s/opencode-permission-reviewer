@@ -1,9 +1,13 @@
 import type { OpenCodeClient } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
-import type { ReviewAttempt } from "../../core/review-attempt.ts"
-import { isSystemOneReviewerModel } from "../../config.ts"
-import { SystemOneReviewerBackend } from "../../system-one/backend.ts"
-import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
+import type { ReviewAttempt } from "@permission-reviewer/core/core/review-attempt.ts"
+import { isSystemOneReviewerModel } from "@permission-reviewer/core/config.ts"
+import { SystemOneReviewerBackend } from "@permission-reviewer/core/system-one/backend.ts"
+import type {
+  ReviewEnvelope,
+  ReviewExecutionResult,
+  ReviewerConfig,
+} from "@permission-reviewer/core/types.ts"
 import { V2ReviewerBackend } from "./reviewer-backend.ts"
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]

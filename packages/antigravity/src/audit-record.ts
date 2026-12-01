@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto"
-import { REVIEWER_PROMPT_VERSION } from "../policy.ts"
+import { REVIEWER_PROMPT_VERSION } from "@permission-reviewer/core/policy.ts"
 import type {
   ReviewAuditRecord,
   ReviewEnvelope,
   ReviewExecutionResult,
   ReviewerConfig,
-} from "../types.ts"
-import packageInfo from "../../package.json"
+} from "@permission-reviewer/core/types.ts"
+import packageInfo from "../package.json"
 import type { HookDecision } from "./decision-codec.ts"
 import type { NormalizedAntigravityRequest } from "./permission-codec.ts"
 

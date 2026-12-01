@@ -5,7 +5,7 @@ import { promisify } from "node:util"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { enrichGitEvidence } from "../src/git-evidence.ts"
-import { request } from "./core-helpers.ts"
+import { request } from "./helpers.ts"
 
 const exec = promisify(execFile)
 const directories: string[] = []

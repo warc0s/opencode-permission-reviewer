@@ -16,30 +16,42 @@ import { parseArgs } from "node:util"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, open } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { resolveConfig } from "../config.ts"
+import { resolveConfig } from "@permission-reviewer/core/config.ts"
 import {
   describeConfigLayers,
   loadResolvedConfig,
   type ConfigLayerDescription,
-} from "../config/loader.ts"
-import { OPENCODE_V1 } from "../core/harness.ts"
-import { parseCommand } from "../capability/command-parser.ts"
-import { analyzeCapability } from "../capability/bash-analyzer.ts"
+} from "@permission-reviewer/core/config/loader.ts"
+import { OPENCODE_V1 } from "@permission-reviewer/core/core/harness.ts"
+import { parseCommand } from "@permission-reviewer/core/capability/command-parser.ts"
+import { analyzeCapability } from "@permission-reviewer/core/capability/bash-analyzer.ts"
 import {
   evaluatePolicy,
   filterProjectAllowRules,
   hashEffectivePolicy,
-} from "../policy/policy-engine.ts"
-import { expandHome, resolveAuditPath, readAuditSummary, type AuditSummary } from "../audit.ts"
+} from "@permission-reviewer/core/policy/policy-engine.ts"
+import {
+  expandHome,
+  resolveAuditPath,
+  readAuditSummary,
+  type AuditSummary,
+} from "@permission-reviewer/core/audit.ts"
 import { runInit, probeOpencodeVersion } from "./init.ts"
 import { normalizeV2Permission } from "../opencode/v2/permission-codec.ts"
 import { validateHostEndpoint } from "../opencode/v2/connection.ts"
 import { ReviewerRpc } from "../ui/rpc.ts"
 import { OpenCode } from "@opencode/client"
-import type { PermissionRequest, PermissionToolSource, ReviewerConfig } from "../types.ts"
-import { includeEvidenceFile } from "../ssh-evidence.ts"
-import { renderVerifiedSshScriptCommand, VERIFIED_SCRIPT_LIMIT } from "../verified-ssh-script.ts"
-import { redactSecrets } from "../redact.ts"
+import type {
+  PermissionRequest,
+  PermissionToolSource,
+  ReviewerConfig,
+} from "@permission-reviewer/core/types.ts"
+import { includeEvidenceFile } from "@permission-reviewer/core/ssh-evidence.ts"
+import {
+  renderVerifiedSshScriptCommand,
+  VERIFIED_SCRIPT_LIMIT,
+} from "@permission-reviewer/core/verified-ssh-script.ts"
+import { redactSecrets } from "@permission-reviewer/core/redact.ts"
 
 // Guarded so importing the module (e.g. via the "./cli" export or in tests)
 // never triggers the CLI or kills the importing process; only a direct

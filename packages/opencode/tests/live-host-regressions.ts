@@ -14,7 +14,7 @@ import contracts from "./compatibility/host-contracts.json"
 import { ApprovalReviewerRuntime, resolveConfig, loadResolvedConfig } from "../dist/index.js"
 import { probeCapabilities } from "../src/opencode/capability-detection.ts"
 import { decision, request } from "./helpers.ts"
-import { renderVerifiedSshScriptCommand } from "../src/verified-ssh-script.ts"
+import { renderVerifiedSshScriptCommand } from "@permission-reviewer/core/verified-ssh-script.ts"
 import type { OpenCodeClientLike } from "../src/opencode/types.ts"
 
 const root = await mkdtemp(join(tmpdir(), "reviewer-host-regression-"))

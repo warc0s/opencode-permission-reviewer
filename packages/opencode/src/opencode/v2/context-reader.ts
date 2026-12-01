@@ -1,7 +1,7 @@
 import type { OpenCodeClient } from "@opencode/client"
-import type { ContextReader } from "../../core/ports.ts"
-import type { MessageWithParts } from "../../types.ts"
-import { selectIntentMessages } from "../../context.ts"
+import type { ContextReader } from "@permission-reviewer/core/core/ports.ts"
+import type { MessageWithParts } from "@permission-reviewer/core/types.ts"
+import { selectIntentMessages } from "@permission-reviewer/core/context.ts"
 
 type Context = {
   session: Pick<OpenCodeClient["session"], "get" | "context">

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { AskDecisionStore, DISMISSED_ANSWER } from "../src/context/ask-decisions.ts"
+import {
+  AskDecisionStore,
+  DISMISSED_ANSWER,
+} from "@permission-reviewer/core/context/ask-decisions.ts"
 import { extractPermissionReply } from "../src/opencode/event-normalizer.ts"
 import { parseAskDecisionEvent } from "../src/opencode/v1/ask-decision-events.ts"
 import { decision, MockClient, request, runtime } from "./helpers.ts"

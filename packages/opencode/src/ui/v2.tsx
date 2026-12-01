@@ -5,7 +5,11 @@ import { createSignal, Show } from "solid-js"
 import { ReviewerRpc } from "./rpc.ts"
 import { ReviewProgress, ReviewResult, type ReviewTheme } from "./components.tsx"
 import { ReviewUiState } from "../ui-state.ts"
-import { decodeUiStatus, encodeUiStatus, type ReviewUiStatus } from "../ui-protocol.ts"
+import {
+  decodeUiStatus,
+  encodeUiStatus,
+  type ReviewUiStatus,
+} from "@permission-reviewer/core/ui-protocol.ts"
 
 type Context = Parameters<Plugin.Definition["setup"]>[0]
 const object = (value: unknown): Record<string, unknown> | undefined =>

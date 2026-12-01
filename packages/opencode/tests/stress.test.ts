@@ -3,14 +3,18 @@ import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { parseDecision } from "../src/decision.ts"
-import { emergencyBrakeReason } from "../src/emergency-brake.ts"
+import { parseDecision } from "@permission-reviewer/core/decision.ts"
+import { emergencyBrakeReason } from "@permission-reviewer/core/emergency-brake.ts"
 import { decision, MockClient, request, runtime } from "./helpers.ts"
-import { createUiStatus, decodeUiStatus, encodeUiStatus } from "../src/ui-protocol.ts"
+import {
+  createUiStatus,
+  decodeUiStatus,
+  encodeUiStatus,
+} from "@permission-reviewer/core/ui-protocol.ts"
 import { ReviewUiState } from "../src/ui-state.ts"
-import { enrichSshEvidence } from "../src/ssh-evidence.ts"
-import { enrichLocalScriptEvidence } from "../src/local-script-evidence.ts"
-import { enrichGitEvidence } from "../src/git-evidence.ts"
+import { enrichSshEvidence } from "@permission-reviewer/core/ssh-evidence.ts"
+import { enrichLocalScriptEvidence } from "@permission-reviewer/core/local-script-evidence.ts"
+import { enrichGitEvidence } from "@permission-reviewer/core/git-evidence.ts"
 
 const execFileAsync = promisify(execFile)
 

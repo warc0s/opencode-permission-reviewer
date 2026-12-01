@@ -1,4 +1,4 @@
-import { encodeUiStatus } from "../ui-protocol.ts"
+import { encodeUiStatus } from "@permission-reviewer/core/ui-protocol.ts"
 import type { OpenCodeCapabilities, PermissionReplyInput, RawTransport } from "./adapter.ts"
 import { probeCapabilities } from "./capability-detection.ts"
 import { createReplyTransport } from "./reply-transport.ts"

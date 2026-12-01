@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import { satisfies } from "semver"
 
@@ -52,6 +52,17 @@ afterAll(() => {
   if (tmpDir !== undefined) rmSync(tmpDir, { recursive: true, force: true })
   if (installDir !== undefined) rmSync(installDir, { recursive: true, force: true })
 })
+
+// Workspace installs hoist dependencies to the repository root, so look for
+// the installed manifest in the first ancestor of the package that has it.
+// `Bun.resolveSync` cannot be used: @opentui/solid does not export it.
+function installedManifest(name: string): string {
+  for (let dir = resolve(CWD); ; dir = dirname(dir)) {
+    const candidate = join(dir, "node_modules", name, "package.json")
+    if (existsSync(candidate)) return candidate
+    if (dirname(dir) === dir) throw new Error(`${name} is not installed above ${CWD}`)
+  }
+}
 
 async function listTarball(path: string): Promise<string[]> {
   const proc = Bun.spawn({ cmd: ["tar", "-tzf", path], stdout: "pipe", stderr: "pipe" })
@@ -257,9 +268,7 @@ describe("npm install dedupe shape", () => {
     const pkg = JSON.parse(await readFromTarball(packOnce(), "package.json")) as {
       dependencies: Record<string, string>
     }
-    const opentui = JSON.parse(
-      await Bun.file(join(CWD, "node_modules/@opentui/solid/package.json")).text(),
-    ) as {
+    const opentui = JSON.parse(await Bun.file(installedManifest("@opentui/solid")).text()) as {
       version: string
       peerDependencies: Record<string, string>
       dependencies: Record<string, string>

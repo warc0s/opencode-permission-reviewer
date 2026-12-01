@@ -15,14 +15,21 @@ import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { isSystemOneReviewerModel, reviewBudgetMs } from "../config.ts"
-import { globalConfigPath, loadResolvedConfig, sharedConfigPath } from "../config/loader.ts"
-import { ANTIGRAVITY } from "../core/harness.ts"
-import { redactSecrets } from "../redact.ts"
-import { includeEvidenceFile } from "../ssh-evidence.ts"
-import { systemOneApiKeyName } from "../system-one/backend.ts"
-import type { ReviewerConfig } from "../types.ts"
-import { renderVerifiedSshScriptCommand, VERIFIED_SCRIPT_LIMIT } from "../verified-ssh-script.ts"
+import { isSystemOneReviewerModel, reviewBudgetMs } from "@permission-reviewer/core/config.ts"
+import {
+  globalConfigPath,
+  loadResolvedConfig,
+  sharedConfigPath,
+} from "@permission-reviewer/core/config/loader.ts"
+import { ANTIGRAVITY } from "@permission-reviewer/core/core/harness.ts"
+import { redactSecrets } from "@permission-reviewer/core/redact.ts"
+import { includeEvidenceFile } from "@permission-reviewer/core/ssh-evidence.ts"
+import { systemOneApiKeyName } from "@permission-reviewer/core/system-one/backend.ts"
+import type { ReviewerConfig } from "@permission-reviewer/core/types.ts"
+import {
+  renderVerifiedSshScriptCommand,
+  VERIFIED_SCRIPT_LIMIT,
+} from "@permission-reviewer/core/verified-ssh-script.ts"
 import { emergencyDecision, serializeDecision, type HookDecision } from "./decision-codec.ts"
 import {
   DEFAULT_HOOK_TIMEOUT_SECONDS,

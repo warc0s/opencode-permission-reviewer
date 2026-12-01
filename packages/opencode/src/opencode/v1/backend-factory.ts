@@ -1,7 +1,7 @@
-import type { ReviewBackend } from "../../core/ports.ts"
-import { isSystemOneReviewerModel } from "../../config.ts"
-import { SystemOneReviewerBackend } from "../../system-one/backend.ts"
-import type { ReviewEnvelope, ReviewerConfig } from "../../types.ts"
+import type { ReviewBackend } from "@permission-reviewer/core/core/ports.ts"
+import { isSystemOneReviewerModel } from "@permission-reviewer/core/config.ts"
+import { SystemOneReviewerBackend } from "@permission-reviewer/core/system-one/backend.ts"
+import type { ReviewEnvelope, ReviewerConfig } from "@permission-reviewer/core/types.ts"
 import type { RuntimeContext } from "../types.ts"
 import { V1ReviewerBackend } from "./reviewer-backend.ts"
 

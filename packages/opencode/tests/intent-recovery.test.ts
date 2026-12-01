@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test"
-import { DEFAULT_CONFIG } from "../src/config.ts"
+import { DEFAULT_CONFIG } from "@permission-reviewer/core/config.ts"
 import {
   buildEvidence,
   buildIntentHistory,
   buildTranscript,
   selectIntentMessages,
-} from "../src/context.ts"
-import { assembleEvidence } from "../src/context/evidence-assembler.ts"
+} from "@permission-reviewer/core/context.ts"
+import { assembleEvidence } from "@permission-reviewer/core/context/evidence-assembler.ts"
 import { createV1ContextReader } from "../src/opencode/v1/context-reader.ts"
 import { createV2ContextReader } from "../src/opencode/v2/context-reader.ts"
-import type { MessageWithParts } from "../src/types.ts"
+import type { MessageWithParts } from "@permission-reviewer/core/types.ts"
 import { MockClient, request } from "./helpers.ts"
 
 const user = (id: string, text: string, created = 1): MessageWithParts => ({

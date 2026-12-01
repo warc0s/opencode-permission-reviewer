@@ -20,11 +20,11 @@ import {
   runCli,
   shellQuote,
   type CliIO,
-} from "../src/antigravity/cli.ts"
-import { DEFAULT_MATCHER } from "../src/antigravity/hooks-config.ts"
-import { globalHooksPath, projectHooksPath } from "../src/antigravity/paths.ts"
-import { setGlobalConfigPathForTests } from "../src/config/loader.ts"
-import { DEFAULT_CONFIG, reviewBudgetMs } from "../src/config.ts"
+} from "../src/cli.ts"
+import { DEFAULT_MATCHER } from "../src/hooks-config.ts"
+import { globalHooksPath, projectHooksPath } from "../src/paths.ts"
+import { setGlobalConfigPathForTests } from "@permission-reviewer/core/config/loader.ts"
+import { DEFAULT_CONFIG, reviewBudgetMs } from "@permission-reviewer/core/config.ts"
 import { fixturePayload, installTranscript, withToolCall } from "./antigravity-helpers.ts"
 
 let home: string
@@ -288,7 +288,7 @@ describe("hook process helpers", () => {
 })
 
 describe("hook process", () => {
-  const CLI = resolve(import.meta.dir, "../src/antigravity/cli.ts")
+  const CLI = resolve(import.meta.dir, "../src/cli.ts")
 
   async function spawnHook(stdin: string, args: string[] = []) {
     const child = Bun.spawn([process.execPath, CLI, "hook", ...args], {

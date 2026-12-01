@@ -1,5 +1,5 @@
-import type { ExternalResolution } from "../core/contracts.ts"
-import type { PermissionRequest } from "../types.ts"
+import type { ExternalResolution } from "@permission-reviewer/core/core/contracts.ts"
+import type { PermissionRequest } from "@permission-reviewer/core/types.ts"
 
 /**
  * Normalize a raw OpenCode event into a {@link PermissionRequest}.

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { AskDecisionRegistry, DISMISSED_ANSWER } from "../src/opencode/v1/ask-decision-events.ts"
-import { renderAskDecisions, buildEvidence } from "../src/context.ts"
-import { resolveConfig, DEFAULT_CONFIG } from "../src/config.ts"
+import { renderAskDecisions, buildEvidence } from "@permission-reviewer/core/context.ts"
+import { resolveConfig, DEFAULT_CONFIG } from "@permission-reviewer/core/config.ts"
 import { ApprovalReviewerRuntime } from "../src/runtime.ts"
-import type { AskDecision, ReviewEnvelope } from "../src/types.ts"
+import type { AskDecision, ReviewEnvelope } from "@permission-reviewer/core/types.ts"
 import { request, runtime as buildRuntime } from "./helpers.ts"
 
 // Synthetic credential fragments are assembled by concatenation so secret

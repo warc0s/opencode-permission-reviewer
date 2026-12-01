@@ -15,13 +15,16 @@ const releases = Object.entries({
 const python = process.env.PYTHON ?? "python"
 const suites =
   generation === "v1"
-    ? ["tests/compatibility/test_opencode_v1.py", "tests/compatibility/test_tui.py"]
-    : [
-        "tests/compatibility/test_opencode_v2.py",
-        "tests/compatibility/test_v2_reviewer.py",
-        "tests/compatibility/test_tui.py",
-      ]
-const build = Bun.spawn(["bun", "run", "build"], { stdout: "inherit", stderr: "inherit" })
+    ? ["test_opencode_v1.py", "test_tui.py"]
+    : ["test_opencode_v2.py", "test_v2_reviewer.py", "test_tui.py"]
+// Absolute paths, so the suites resolve from any working directory.
+const suitePaths = suites.map((suite) => join(import.meta.dir, suite))
+// The build script lives in the workspace root package.json.
+const build = Bun.spawn(["bun", "run", "build"], {
+  cwd: join(import.meta.dir, "..", "..", "..", ".."),
+  stdout: "inherit",
+  stderr: "inherit",
+})
 if ((await build.exited) !== 0) throw new Error("Plugin build failed")
 
 for (const [version, integrity] of releases) {
@@ -59,7 +62,7 @@ for (const [version, integrity] of releases) {
       "opencode",
     )
     const prefix = generation.toUpperCase()
-    const tests = Bun.spawn([python, "-m", "pytest", ...suites, "-k", generation, "-q"], {
+    const tests = Bun.spawn([python, "-m", "pytest", ...suitePaths, "-k", generation, "-q"], {
       env: {
         ...process.env,
         HOST_GENERATION: generation,

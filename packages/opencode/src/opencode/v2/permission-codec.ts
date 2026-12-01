@@ -1,5 +1,5 @@
 import type { PermissionEvaluation } from "@opencode/plugin/promise/permission"
-import type { NormalizedReviewRequest } from "../../core/contracts.ts"
+import type { NormalizedReviewRequest } from "@permission-reviewer/core/core/contracts.ts"
 
 type PermissionInput = Pick<
   PermissionEvaluation,

@@ -1,13 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import type { TuiPlugin, TuiPluginApi } from "@opencode-ai/plugin/tui"
 import { createSignal, Show } from "solid-js"
-import { DEFAULT_CONFIG, reviewBudgetMs } from "./config.ts"
-import { loadResolvedConfig } from "./config/loader.ts"
+import { DEFAULT_CONFIG, reviewBudgetMs } from "@permission-reviewer/core/config.ts"
+import { loadResolvedConfig } from "@permission-reviewer/core/config/loader.ts"
 // Import the normalizer directly. Going through ./runtime.ts would evaluate the
 // whole server engine (coordinator, git/ssh evidence, node:child_process) inside
 // the TUI process for a single unused re-export.
 import { extractPermissionRequest } from "./opencode/event-normalizer.ts"
-import { decodeUiStatus, type ReviewUiStatus } from "./ui-protocol.ts"
+import { decodeUiStatus, type ReviewUiStatus } from "@permission-reviewer/core/ui-protocol.ts"
 import { ReviewUiState } from "./ui-state.ts"
 import { ReviewOverlay, ReviewResult, SPINNER } from "./ui/components.tsx"
 import { setupTuiV2 } from "./ui/v2.tsx"

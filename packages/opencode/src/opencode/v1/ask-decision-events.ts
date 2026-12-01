@@ -4,8 +4,8 @@ import {
   type AskDecisionSource,
   type AskedFact,
   type DismissedFact,
-} from "../../context/ask-decisions.ts"
-import type { AskDecision } from "../../types.ts"
+} from "@permission-reviewer/core/context/ask-decisions.ts"
+import type { AskDecision } from "@permission-reviewer/core/types.ts"
 
 /**
  * OpenCode V1 question events → neutral ask facts.
@@ -133,4 +133,4 @@ export class AskDecisionRegistry implements AskDecisionSource {
   }
 }
 
-export { DISMISSED_ANSWER } from "../../context/ask-decisions.ts"
+export { DISMISSED_ANSWER } from "@permission-reviewer/core/context/ask-decisions.ts"

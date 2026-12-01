@@ -1,5 +1,5 @@
 import { server } from "../../src/index.ts"
-import { setGlobalConfigPathForTests } from "../../src/config/loader.ts"
+import { setGlobalConfigPathForTests } from "@permission-reviewer/core/config/loader.ts"
 import { MockClient, request } from "../helpers.ts"
 
 const configPath = process.argv[2]

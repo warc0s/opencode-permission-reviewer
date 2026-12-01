@@ -30,7 +30,7 @@ export function extractText(response: Record<string, unknown>): string | undefin
 }
 
 // Host-neutral; re-exported for existing OpenCode-side consumers.
-export { withTimeout } from "../core/timeout.ts"
+export { withTimeout } from "@permission-reviewer/core/core/timeout.ts"
 
 /**
  * Recognize the error shape OpenCode returns when a permission reply arrives

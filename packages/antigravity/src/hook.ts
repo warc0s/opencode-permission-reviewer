@@ -1,22 +1,28 @@
 import { randomUUID } from "node:crypto"
-import { DEFAULT_CONFIG, reviewBudgetMs } from "../config.ts"
-import { loadResolvedConfig } from "../config/loader.ts"
-import { assembleEvidence, defaultEvidenceProviders } from "../context/evidence-assembler.ts"
-import { ANTIGRAVITY } from "../core/harness.ts"
-import { ReviewAttempt } from "../core/review-attempt.ts"
-import { evaluateReview } from "../core/review-engine.ts"
-import { withTimeout } from "../core/timeout.ts"
-import { createAuditWriter } from "../audit.ts"
-import { applyEscalationDisposition, type EscalationCategory } from "../escalation.ts"
-import type { EvidenceProvider } from "../evidence/provider.ts"
-import { formatFailureReason } from "../failure-reason.ts"
-import type { SystemOneInvoke } from "../system-one/backend.ts"
+import { DEFAULT_CONFIG, reviewBudgetMs } from "@permission-reviewer/core/config.ts"
+import { loadResolvedConfig } from "@permission-reviewer/core/config/loader.ts"
+import {
+  assembleEvidence,
+  defaultEvidenceProviders,
+} from "@permission-reviewer/core/context/evidence-assembler.ts"
+import { ANTIGRAVITY } from "@permission-reviewer/core/core/harness.ts"
+import { ReviewAttempt } from "@permission-reviewer/core/core/review-attempt.ts"
+import { evaluateReview } from "@permission-reviewer/core/core/review-engine.ts"
+import { withTimeout } from "@permission-reviewer/core/core/timeout.ts"
+import { createAuditWriter } from "@permission-reviewer/core/audit.ts"
+import {
+  applyEscalationDisposition,
+  type EscalationCategory,
+} from "@permission-reviewer/core/escalation.ts"
+import type { EvidenceProvider } from "@permission-reviewer/core/evidence/provider.ts"
+import { formatFailureReason } from "@permission-reviewer/core/failure-reason.ts"
+import type { SystemOneInvoke } from "@permission-reviewer/core/system-one/backend.ts"
 import type {
   ReviewAuditRecord,
   ReviewEnvelope,
   ReviewExecutionResult,
   ReviewerConfig,
-} from "../types.ts"
+} from "@permission-reviewer/core/types.ts"
 import { buildAuditRecord } from "./audit-record.ts"
 import { encodeDecision, type HookDecision } from "./decision-codec.ts"
 import { parseHookPayload } from "./hook-payload.ts"

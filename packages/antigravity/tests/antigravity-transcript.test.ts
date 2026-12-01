@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { execFileSync } from "node:child_process"
-import { parseHookPayload, type HookPayload } from "../src/antigravity/hook-payload.ts"
+import { parseHookPayload, type HookPayload } from "../src/hook-payload.ts"
 import {
   createAntigravityContextReader,
   extractUserRequest,
@@ -12,8 +12,8 @@ import {
   readTranscriptTail,
   resolveTranscriptPath,
   transcriptToMessages,
-} from "../src/antigravity/transcript-reader.ts"
-import { antigravityBrainDir } from "../src/antigravity/paths.ts"
+} from "../src/transcript-reader.ts"
+import { antigravityBrainDir } from "../src/paths.ts"
 import {
   CONVERSATION_ID,
   FIXTURES,

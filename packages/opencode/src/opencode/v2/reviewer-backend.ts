@@ -4,19 +4,27 @@ import { fileURLToPath } from "node:url"
 import type { OpenCodeClient } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
 import { z } from "zod"
-import type { ReviewAttempt } from "../../core/review-attempt.ts"
+import type { ReviewAttempt } from "@permission-reviewer/core/core/review-attempt.ts"
 import type {
   ReviewDecision,
   ReviewEnvelope,
   ReviewExecutionResult,
   ReviewerConfig,
-} from "../../types.ts"
-import { buildEvidenceResult } from "../../context.ts"
-import { buildReviewerPrompt, DEFAULT_TENANT_POLICY, REVIEWER_SYSTEM_PROMPT } from "../../policy.ts"
-import { enforceDecision, parseDecision, parseDecisionFromText } from "../../decision.ts"
-import { applyEscalationDisposition } from "../../escalation.ts"
-import { formatFailureReason } from "../../failure-reason.ts"
-import { DEFAULT_CONFIG, splitModel } from "../../config.ts"
+} from "@permission-reviewer/core/types.ts"
+import { buildEvidenceResult } from "@permission-reviewer/core/context.ts"
+import {
+  buildReviewerPrompt,
+  DEFAULT_TENANT_POLICY,
+  REVIEWER_SYSTEM_PROMPT,
+} from "@permission-reviewer/core/policy.ts"
+import {
+  enforceDecision,
+  parseDecision,
+  parseDecisionFromText,
+} from "@permission-reviewer/core/decision.ts"
+import { applyEscalationDisposition } from "@permission-reviewer/core/escalation.ts"
+import { formatFailureReason } from "@permission-reviewer/core/failure-reason.ts"
+import { DEFAULT_CONFIG, splitModel } from "@permission-reviewer/core/config.ts"
 import { createIsolatedLocation } from "./isolated-location.ts"
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]

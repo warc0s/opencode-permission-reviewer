@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises"
 import { parse } from "semver"
-import packageInfo from "../package.json"
+import packageInfo from "../packages/opencode/package.json"
 
 export function releaseMetadata(tag: string, packageVersion: string) {
   const version = tag.startsWith("v") ? tag.slice(1) : ""

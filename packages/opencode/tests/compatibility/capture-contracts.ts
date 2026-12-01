@@ -3,7 +3,7 @@ import { V2AskDecisions } from "../../src/opencode/v2/event-codec.ts"
 import { createV2ContextReader } from "../../src/opencode/v2/context-reader.ts"
 import { hostCompatibleFetch } from "../../src/opencode/v2/connection.ts"
 import { withTimeout } from "../../src/opencode/transport.ts"
-import type { MessageWithParts } from "../../src/types.ts"
+import type { MessageWithParts } from "@permission-reviewer/core/types.ts"
 import contracts from "./host-contracts.json"
 
 const [url, directory, hostVersion] = process.argv.slice(2)

@@ -1,4 +1,4 @@
-import type { ReviewExecutionResult } from "../types.ts"
+import type { ReviewExecutionResult } from "@permission-reviewer/core/types.ts"
 
 /**
  * agy PreToolUse decisions:

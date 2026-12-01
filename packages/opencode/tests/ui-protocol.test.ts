@@ -8,7 +8,7 @@ import {
   decodeUiStatus,
   encodeUiStatus,
   permissionAction,
-} from "../src/ui-protocol.ts"
+} from "@permission-reviewer/core/ui-protocol.ts"
 import { ReviewUiState } from "../src/ui-state.ts"
 
 const options = {

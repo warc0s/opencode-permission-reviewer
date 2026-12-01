@@ -1,5 +1,8 @@
 import type { OpenCodeEvent } from "@opencode/client"
-import { AskDecisionStore, type AskDecisionSource } from "../../context/ask-decisions.ts"
+import {
+  AskDecisionStore,
+  type AskDecisionSource,
+} from "@permission-reviewer/core/context/ask-decisions.ts"
 
 type Created = Extract<OpenCodeEvent, { type: "form.created" }>["data"]["form"]
 

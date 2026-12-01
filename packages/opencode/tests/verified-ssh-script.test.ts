@@ -6,19 +6,22 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { MockClient, request } from "./helpers.ts"
-import { assembleEvidence, defaultEvidenceProviders } from "../src/context/evidence-assembler.ts"
-import { buildEvidenceResult } from "../src/context.ts"
+import {
+  assembleEvidence,
+  defaultEvidenceProviders,
+} from "@permission-reviewer/core/context/evidence-assembler.ts"
+import { buildEvidenceResult } from "@permission-reviewer/core/context.ts"
 import { createV1ContextReader } from "../src/opencode/v1/context-reader.ts"
-import { DEFAULT_CONFIG } from "../src/config.ts"
-import { evaluateReview } from "../src/core/review-engine.ts"
-import type { ReviewEnvelope } from "../src/types.ts"
+import { DEFAULT_CONFIG } from "@permission-reviewer/core/config.ts"
+import { evaluateReview } from "@permission-reviewer/core/core/review-engine.ts"
+import type { ReviewEnvelope } from "@permission-reviewer/core/types.ts"
 import {
   collectVerifiedSshScript,
   parseVerifiedSshScriptCommand,
   renderVerifiedSshScriptCommand,
   ScriptAnalysisRegistry,
   VERIFIED_SCRIPT_LIMIT,
-} from "../src/verified-ssh-script.ts"
+} from "@permission-reviewer/core/verified-ssh-script.ts"
 
 const execFileAsync = promisify(execFile)
 const directories: string[] = []

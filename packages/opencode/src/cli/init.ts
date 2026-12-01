@@ -28,7 +28,7 @@ import {
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { SUPPORTED_V2_RANGE } from "../opencode/host-guard.ts"
-import { stripCommentsAndTrailingCommas } from "../config/jsonc.ts"
+import { stripCommentsAndTrailingCommas } from "@permission-reviewer/core/config/jsonc.ts"
 
 interface PackageInfo {
   name: string

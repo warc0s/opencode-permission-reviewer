@@ -7,7 +7,7 @@ import {
   normalizeMessages,
 } from "../src/context.ts"
 import { buildReviewerPrompt, REVIEWER_SYSTEM_PROMPT } from "../src/policy.ts"
-import { request } from "./core-helpers.ts"
+import { request } from "./helpers.ts"
 
 describe("review evidence", () => {
   test("includes user intent, exact request, paths, and tool metadata", () => {

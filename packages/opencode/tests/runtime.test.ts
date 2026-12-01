@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { execFile } from "node:child_process"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { REVIEWER_SYSTEM_PROMPT } from "../src/policy.ts"
+import { REVIEWER_SYSTEM_PROMPT } from "@permission-reviewer/core/policy.ts"
 import { extractPermissionRequest, type RuntimeContext } from "../src/runtime.ts"
 import { decision, MockClient, request, runtime } from "./helpers.ts"
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { resolveReviewTheme, setupTuiV2, testRender } from "./tui-loader.ts"
-import { createUiStatus } from "../src/ui-protocol.ts"
+import { createUiStatus } from "@permission-reviewer/core/ui-protocol.ts"
 import { request } from "./helpers.ts"
 
 test("TUI resolves nested, flat, and unavailable host themes", () => {

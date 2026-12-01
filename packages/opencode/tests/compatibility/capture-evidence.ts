@@ -9,9 +9,16 @@ const [generation, url, directory, sessionID, command, sourceRoot] = process.arg
 if (!generation || !url || !directory || !sessionID || !command)
   throw new Error("Missing evidence fixture settings")
 const root = sourceRoot ?? new URL("../..", import.meta.url).pathname
+// The host-neutral engine lives in the sibling core workspace package.
+const coreRoot = join(root, "..", "core", "src")
 const load = (path: string) => import(pathToFileURL(join(root, "src", path)).href)
+const loadCore = (path: string) => import(pathToFileURL(join(coreRoot, path)).href)
 const [{ assembleEvidence, defaultEvidenceProviders }, { buildEvidenceResult }, { resolveConfig }] =
-  await Promise.all([load("context/evidence-assembler.ts"), load("context.ts"), load("config.ts")])
+  await Promise.all([
+    loadCore("context/evidence-assembler.ts"),
+    loadCore("context.ts"),
+    loadCore("config.ts"),
+  ])
 const controller = new AbortController()
 const password = process.env.OPENCODE_PASSWORD
 const headers = password

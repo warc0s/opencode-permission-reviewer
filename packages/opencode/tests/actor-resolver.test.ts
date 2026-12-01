@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test"
 import {
   resolveActorContext as resolveWithReader,
   unknownResolution,
-} from "../src/context/actor-resolver.ts"
-import type { MessageWithParts, PermissionRequest } from "../src/types.ts"
+} from "@permission-reviewer/core/context/actor-resolver.ts"
+import type { MessageWithParts, PermissionRequest } from "@permission-reviewer/core/types.ts"
 import type { ClientResponse, OpenCodeClientLike } from "../src/opencode/types.ts"
 import { createV1ContextReader } from "../src/opencode/v1/context-reader.ts"
 
@@ -102,7 +102,7 @@ function userMessage(id: string, text: string): MessageWithParts {
   return { info: { id, role: "user" }, parts: [{ type: "text", text }] }
 }
 
-import { DEFAULT_CONFIG } from "../src/config.ts"
+import { DEFAULT_CONFIG } from "@permission-reviewer/core/config.ts"
 
 const cfg = {
   ...DEFAULT_CONFIG,

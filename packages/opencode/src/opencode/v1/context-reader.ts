@@ -1,7 +1,7 @@
-import type { ContextReader } from "../../core/ports.ts"
+import type { ContextReader } from "@permission-reviewer/core/core/ports.ts"
 import type { OpenCodeClientLike } from "../types.ts"
 import { responseData, withTimeout } from "../transport.ts"
-import { normalizeMessages, selectIntentMessages } from "../../context.ts"
+import { normalizeMessages, selectIntentMessages } from "@permission-reviewer/core/context.ts"
 
 const MAX_INTENT_SCAN_MESSAGES = 2_000
 

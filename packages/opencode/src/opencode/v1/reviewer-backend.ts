@@ -1,21 +1,29 @@
-import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
+import type {
+  ReviewEnvelope,
+  ReviewExecutionResult,
+  ReviewerConfig,
+} from "@permission-reviewer/core/types.ts"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import type { RuntimeContext, ClientResponse } from "../types.ts"
-import type { ReviewAttempt } from "../../core/review-attempt.ts"
-import { buildEvidenceResult } from "../../context.ts"
+import type { ReviewAttempt } from "@permission-reviewer/core/core/review-attempt.ts"
+import { buildEvidenceResult } from "@permission-reviewer/core/context.ts"
 import {
   DECISION_SCHEMA,
   enforceDecision,
   parseDecision,
   parseDecisionFromText,
-} from "../../decision.ts"
-import { DEFAULT_TENANT_POLICY, REVIEWER_SYSTEM_PROMPT, buildReviewerPrompt } from "../../policy.ts"
-import { splitModel } from "../../config.ts"
-import { redactSecrets } from "../../redact.ts"
+} from "@permission-reviewer/core/decision.ts"
+import {
+  DEFAULT_TENANT_POLICY,
+  REVIEWER_SYSTEM_PROMPT,
+  buildReviewerPrompt,
+} from "@permission-reviewer/core/policy.ts"
+import { splitModel } from "@permission-reviewer/core/config.ts"
+import { redactSecrets } from "@permission-reviewer/core/redact.ts"
 import { extractStructured, extractText, responseData, withTimeout } from "../transport.ts"
-import { applyEscalationDisposition } from "../../escalation.ts"
-import { formatFailureReason } from "../../failure-reason.ts"
+import { applyEscalationDisposition } from "@permission-reviewer/core/escalation.ts"
+import { formatFailureReason } from "@permission-reviewer/core/failure-reason.ts"
 
 /**
  * Corrective instruction appended to a text-mode parse-failure retry. Text mode
@@ -94,7 +102,7 @@ export class V1ReviewerBackend {
   private async setupReviewerSessionDirectory(): Promise<string | undefined> {
     try {
       const { mkdir } = await import("node:fs/promises")
-      const { expandHome } = await import("../../audit.ts")
+      const { expandHome } = await import("@permission-reviewer/core/audit.ts")
       const base =
         this.ctx.reviewerDirectoryBase ?? "~/.local/share/opencode/permission-reviewer-isolated"
       const directory = expandHome(base)

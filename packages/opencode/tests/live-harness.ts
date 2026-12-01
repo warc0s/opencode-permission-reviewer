@@ -1,7 +1,7 @@
 import { createOpencodeClient } from "@opencode-ai/sdk/v2"
 import { homedir } from "node:os"
-import { splitModel } from "../src/config.ts"
-import type { ReviewAuditRecord } from "../src/types.ts"
+import { splitModel } from "@permission-reviewer/core/config.ts"
+import type { ReviewAuditRecord } from "@permission-reviewer/core/types.ts"
 
 const baseUrl = process.argv[2] ?? "http://127.0.0.1:41973"
 const smoke = process.argv.includes("--smoke")

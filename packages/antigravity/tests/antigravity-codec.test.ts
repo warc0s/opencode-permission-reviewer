@@ -1,17 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import {
-  MAX_HOOK_INPUT_BYTES,
-  decodeToolArgs,
-  parseHookPayload,
-} from "../src/antigravity/hook-payload.ts"
-import { normalizeAntigravityToolCall } from "../src/antigravity/permission-codec.ts"
-import {
-  emergencyDecision,
-  encodeDecision,
-  serializeDecision,
-} from "../src/antigravity/decision-codec.ts"
+import { MAX_HOOK_INPUT_BYTES, decodeToolArgs, parseHookPayload } from "../src/hook-payload.ts"
+import { normalizeAntigravityToolCall } from "../src/permission-codec.ts"
+import { emergencyDecision, encodeDecision, serializeDecision } from "../src/decision-codec.ts"
 import { FIXTURES, withToolCall } from "./antigravity-helpers.ts"
 
 const fixture = () =>

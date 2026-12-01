@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { resolveConfig, DEFAULT_CONFIG, DEFAULT_RISK_POLICY } from "../src/config.ts"
-import { applyEscalationDisposition, resolveEscalationDisposition } from "../src/escalation.ts"
-import { enforceDecision } from "../src/decision.ts"
-import type { ReviewExecutionResult, ReviewerConfig } from "../src/types.ts"
+import {
+  resolveConfig,
+  DEFAULT_CONFIG,
+  DEFAULT_RISK_POLICY,
+} from "@permission-reviewer/core/config.ts"
+import {
+  applyEscalationDisposition,
+  resolveEscalationDisposition,
+} from "@permission-reviewer/core/escalation.ts"
+import { enforceDecision } from "@permission-reviewer/core/decision.ts"
+import type { ReviewExecutionResult, ReviewerConfig } from "@permission-reviewer/core/types.ts"
 import { decision, MockClient, request, runtime } from "./helpers.ts"
 
 function cfg(overrides: Partial<ReviewerConfig> = {}): ReviewerConfig {

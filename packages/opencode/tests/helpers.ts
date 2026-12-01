@@ -1,11 +1,11 @@
 import type { OpenCodeClientLike, RuntimeContext } from "../src/runtime.ts"
 import { ApprovalReviewerRuntime } from "../src/runtime.ts"
 import { probeCapabilities } from "../src/opencode/capability-detection.ts"
-import type { ReviewAuditRecord, ReviewerConfig } from "../src/types.ts"
-import type { ReviewUiStatus } from "../src/ui-protocol.ts"
-import { config, decision } from "./core-helpers.ts"
+import type { ReviewAuditRecord, ReviewerConfig } from "@permission-reviewer/core/types.ts"
+import type { ReviewUiStatus } from "@permission-reviewer/core/ui-protocol.ts"
+import { config, decision } from "../../core/tests/helpers.ts"
 
-export { config, decision, request } from "./core-helpers.ts"
+export { config, decision, request } from "../../core/tests/helpers.ts"
 
 export class MockClient implements OpenCodeClientLike {
   readonly creates: unknown[] = []

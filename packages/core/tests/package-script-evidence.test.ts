@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { enrichPackageScriptEvidence } from "../src/package-script-evidence.ts"
-import { request } from "./core-helpers.ts"
+import { request } from "./helpers.ts"
 import { analyzeCapability } from "../src/capability/bash-analyzer.ts"
 import { parseCommand } from "../src/capability/command-parser.ts"
 

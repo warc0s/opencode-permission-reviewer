@@ -1,10 +1,10 @@
-import type { PermissionRequest } from "./types.ts"
+import type { PermissionRequest } from "@permission-reviewer/core/types.ts"
 import {
   UI_START_GRACE_MS,
   UI_WATCHDOG_GRACE_MS,
   createUiStatus,
   type ReviewUiStatus,
-} from "./ui-protocol.ts"
+} from "@permission-reviewer/core/ui-protocol.ts"
 
 export interface UiStateOptions {
   model: string

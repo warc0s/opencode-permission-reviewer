@@ -1,15 +1,19 @@
-import { isSystemOneReviewerModel } from "../config.ts"
-import { ANTIGRAVITY, sharedConfigPath } from "../core/harness.ts"
-import type { ReviewAttempt } from "../core/review-attempt.ts"
-import { applyEscalationDisposition } from "../escalation.ts"
-import { formatFailureReason } from "../failure-reason.ts"
+import { isSystemOneReviewerModel } from "@permission-reviewer/core/config.ts"
+import { ANTIGRAVITY, sharedConfigPath } from "@permission-reviewer/core/core/harness.ts"
+import type { ReviewAttempt } from "@permission-reviewer/core/core/review-attempt.ts"
+import { applyEscalationDisposition } from "@permission-reviewer/core/escalation.ts"
+import { formatFailureReason } from "@permission-reviewer/core/failure-reason.ts"
 import {
   createSystemOneInvoker,
   SystemOneReviewerBackend,
   systemOneApiKeyName,
   type SystemOneInvoke,
-} from "../system-one/backend.ts"
-import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../types.ts"
+} from "@permission-reviewer/core/system-one/backend.ts"
+import type {
+  ReviewEnvelope,
+  ReviewExecutionResult,
+  ReviewerConfig,
+} from "@permission-reviewer/core/types.ts"
 
 /**
  * Reviewer model for agy hooks. A hook is a short-lived process with no host

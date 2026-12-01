@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { runHook, type RunHookOptions } from "../src/antigravity/hook.ts"
-import { resolveConfig } from "../src/config.ts"
-import type { SystemOneState } from "../src/system-one/review.ts"
-import type { ReviewAuditRecord, ReviewerConfig } from "../src/types.ts"
+import { runHook, type RunHookOptions } from "../src/hook.ts"
+import { resolveConfig } from "@permission-reviewer/core/config.ts"
+import type { SystemOneState } from "@permission-reviewer/core/system-one/review.ts"
+import type { ReviewAuditRecord, ReviewerConfig } from "@permission-reviewer/core/types.ts"
 import {
   DENY_RESPONSE,
   ESCALATE_RESPONSE,

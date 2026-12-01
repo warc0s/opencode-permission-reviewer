@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
-import type { ReviewAuditRecord } from "../src/types.ts"
-import { DEFAULT_CONFIG } from "../src/config.ts"
+import type { ReviewAuditRecord } from "@permission-reviewer/core/types.ts"
+import { DEFAULT_CONFIG } from "@permission-reviewer/core/config.ts"
 import { decision, MockClient, request, runtime } from "./helpers.ts"
 
 beforeAll(async () => {

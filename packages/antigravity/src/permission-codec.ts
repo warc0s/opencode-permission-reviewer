@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from "node:path"
-import type { NormalizedReviewRequest } from "../core/contracts.ts"
+import type { NormalizedReviewRequest } from "@permission-reviewer/core/core/contracts.ts"
 import type { HookPayload } from "./hook-payload.ts"
 
 /**

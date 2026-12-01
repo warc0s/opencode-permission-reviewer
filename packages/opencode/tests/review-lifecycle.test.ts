@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
-import { ReviewAttempt } from "../src/core/review-attempt.ts"
-import { ReviewLimiter } from "../src/core/review-limiter.ts"
+import { ReviewAttempt } from "@permission-reviewer/core/core/review-attempt.ts"
+import { ReviewLimiter } from "@permission-reviewer/core/core/review-limiter.ts"
 import packageInfo from "../package.json"
-import type { ReviewAuditRecord } from "../src/types.ts"
+import type { ReviewAuditRecord } from "@permission-reviewer/core/types.ts"
 import { request, runtime } from "./helpers.ts"
 
 test("attempt identity, deadline, and terminal state cannot be resurrected", async () => {

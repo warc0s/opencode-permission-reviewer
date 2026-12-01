@@ -1,11 +1,11 @@
 import type { Plugin } from "@opencode-ai/plugin"
-import { loadResolvedConfig } from "./config/loader.ts"
+import { loadResolvedConfig } from "@permission-reviewer/core/config/loader.ts"
 import { extractPermissionReply, extractPermissionRequest } from "./opencode/event-normalizer.ts"
 import { createV1Adapter, createV1ReviewHost } from "./opencode/v1-adapter.ts"
-import { ReviewCoordinator } from "./core/review-coordinator.ts"
+import { ReviewCoordinator } from "@permission-reviewer/core/core/review-coordinator.ts"
 import { AskDecisionRegistry } from "./opencode/v1/ask-decision-events.ts"
 import type { RuntimeContext } from "./opencode/types.ts"
-import { createAuditWriter } from "./audit.ts"
+import { createAuditWriter } from "@permission-reviewer/core/audit.ts"
 import { setup } from "./opencode/v2/server.ts"
 import { withTimeout } from "./opencode/transport.ts"
 import { assertV1HostVersion } from "./opencode/host-guard.ts"
@@ -96,17 +96,29 @@ const module = {
 export default module
 export { ApprovalReviewerRuntime } from "./runtime.ts"
 export { extractPermissionRequest } from "./opencode/event-normalizer.ts"
-export { resolveConfig } from "./config.ts"
-export { loadResolvedConfig } from "./config/loader.ts"
-export { parseDecision, enforceDecision, DECISION_SCHEMA } from "./decision.ts"
-export { applyEscalationDisposition, resolveEscalationDisposition } from "./escalation.ts"
-export { emergencyBrakeReason } from "./emergency-brake.ts"
-export { redactSecrets } from "./redact.ts"
-export { createUiStatus, decodeUiStatus, encodeUiStatus, permissionAction } from "./ui-protocol.ts"
+export { resolveConfig } from "@permission-reviewer/core/config.ts"
+export { loadResolvedConfig } from "@permission-reviewer/core/config/loader.ts"
+export {
+  parseDecision,
+  enforceDecision,
+  DECISION_SCHEMA,
+} from "@permission-reviewer/core/decision.ts"
+export {
+  applyEscalationDisposition,
+  resolveEscalationDisposition,
+} from "@permission-reviewer/core/escalation.ts"
+export { emergencyBrakeReason } from "@permission-reviewer/core/emergency-brake.ts"
+export { redactSecrets } from "@permission-reviewer/core/redact.ts"
+export {
+  createUiStatus,
+  decodeUiStatus,
+  encodeUiStatus,
+  permissionAction,
+} from "@permission-reviewer/core/ui-protocol.ts"
 export { ReviewUiState } from "./ui-state.ts"
-export { createAuditWriter, DEFAULT_AUDIT_PATH } from "./audit.ts"
-export { enrichSshEvidence } from "./ssh-evidence.ts"
-export { enrichLocalScriptEvidence } from "./local-script-evidence.ts"
-export { enrichGitEvidence } from "./git-evidence.ts"
+export { createAuditWriter, DEFAULT_AUDIT_PATH } from "@permission-reviewer/core/audit.ts"
+export { enrichSshEvidence } from "@permission-reviewer/core/ssh-evidence.ts"
+export { enrichLocalScriptEvidence } from "@permission-reviewer/core/local-script-evidence.ts"
+export { enrichGitEvidence } from "@permission-reviewer/core/git-evidence.ts"
 export { AskDecisionRegistry, DISMISSED_ANSWER } from "./opencode/v1/ask-decision-events.ts"
-export type * from "./types.ts"
+export type * from "@permission-reviewer/core/types.ts"

@@ -14,27 +14,27 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { DEFAULT_CONFIG, resolveConfig } from "../src/config.ts"
+import { DEFAULT_CONFIG, resolveConfig } from "@permission-reviewer/core/config.ts"
 import {
   loadResolvedConfig,
   projectConfigPath,
   setGlobalConfigPathForTests,
-} from "../src/config/loader.ts"
-import { evaluatePolicy } from "../src/policy/policy-engine.ts"
-import { analyzeCapability } from "../src/capability/bash-analyzer.ts"
-import { parseCommand } from "../src/capability/command-parser.ts"
-import { emergencyBrakeReason } from "../src/emergency-brake.ts"
-import { enforceDecision } from "../src/decision.ts"
-import { enrichSshEvidence, includeEvidenceFile } from "../src/ssh-evidence.ts"
+} from "@permission-reviewer/core/config/loader.ts"
+import { evaluatePolicy } from "@permission-reviewer/core/policy/policy-engine.ts"
+import { analyzeCapability } from "@permission-reviewer/core/capability/bash-analyzer.ts"
+import { parseCommand } from "@permission-reviewer/core/capability/command-parser.ts"
+import { emergencyBrakeReason } from "@permission-reviewer/core/emergency-brake.ts"
+import { enforceDecision } from "@permission-reviewer/core/decision.ts"
+import { enrichSshEvidence, includeEvidenceFile } from "@permission-reviewer/core/ssh-evidence.ts"
 import {
   enrichGitEvidence,
   collectConversionKeys,
   conversionNeutralizationArgs,
-} from "../src/git-evidence.ts"
-import { buildEvidence, buildTranscript } from "../src/context.ts"
-import { createAuditWriter, readAuditSummary } from "../src/audit.ts"
-import { resolveActorContext as resolveWithReader } from "../src/context/actor-resolver.ts"
-import type { MessageWithParts, PermissionRequest } from "../src/types.ts"
+} from "@permission-reviewer/core/git-evidence.ts"
+import { buildEvidence, buildTranscript } from "@permission-reviewer/core/context.ts"
+import { createAuditWriter, readAuditSummary } from "@permission-reviewer/core/audit.ts"
+import { resolveActorContext as resolveWithReader } from "@permission-reviewer/core/context/actor-resolver.ts"
+import type { MessageWithParts, PermissionRequest } from "@permission-reviewer/core/types.ts"
 import type { OpenCodeClientLike, ClientResponse } from "../src/opencode/types.ts"
 import { createV1ContextReader } from "../src/opencode/v1/context-reader.ts"
 import { decision, MockClient, request, runtime } from "./helpers.ts"

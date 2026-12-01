@@ -7,9 +7,9 @@ import {
   realpathSync,
 } from "node:fs"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
-import type { ContextReader } from "../core/ports.ts"
-import { selectIntentMessages } from "../context.ts"
-import type { MessageWithParts } from "../types.ts"
+import type { ContextReader } from "@permission-reviewer/core/core/ports.ts"
+import { selectIntentMessages } from "@permission-reviewer/core/context.ts"
+import type { MessageWithParts } from "@permission-reviewer/core/types.ts"
 import { decodeToolArgs, isPlainObject, type HookPayload } from "./hook-payload.ts"
 import { antigravityBrainDir } from "./paths.ts"
 

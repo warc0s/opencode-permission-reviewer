@@ -67,8 +67,10 @@ Defined in `packages/core/src/core/ports.ts`.
 - **`ReviewBackend`**: reviewer model execution: `review(envelope, attempt)`,
   `owns(sessionID)` (sessions the backend created itself are never reviewed),
   and `waitForIdle()`. It is owned by the host because a chat reviewer runs in
-  an isolated host session. Antigravity has no host session and uses the
-  System One backend directly.
+  an isolated host session. Antigravity has no host session: a System One
+  model is called directly, and any other model runs through the installed
+  OpenCode CLI in an isolated, tool-free reviewer session
+  (`packages/antigravity/src/opencode-reviewer.ts`).
 - **`ReviewHost`**: everything `ReviewCoordinator` needs from a host with a
   reply channel: `harness`, `pluginVersion` (the adapter package version
   recorded in audits), `directory` / `worktree`, `replyToPermission`,
@@ -142,10 +144,13 @@ permission.evaluate hook (request still "ask")
 ```text
 agy PreToolUse  ──stdin JSON──▶  cli.ts hook (one process)
   → parse and bound the payload (hook-payload.ts)
+  → read-only passthrough tools answer `allow` here and skip the rest
+     (tool-coverage.ts)
   → load config (Antigravity profile)
   → normalize the tool call into a PermissionRequest (permission-codec.ts)
   → evaluateReview (harness = ANTIGRAVITY)
-      → ... same engine steps, transcript ContextReader, System One backend
+      → ... same engine steps, transcript ContextReader, System One or
+        OpenCode CLI reviewer backend
   → approval invariants (intact config, complete action evidence)
   → encode: allow → auto_approve, deny → deny, escalate → force_ask
   → audit record

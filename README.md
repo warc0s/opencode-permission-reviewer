@@ -427,6 +427,17 @@ configuration may move them in either direction. Project and inline
 values of the wrong type (including `null`) are ignored, never normalized
 back to defaults.
 
+A project may still declare its repository `repositoryTrust: "untrusted"`, but
+that can only add rule matches: every trusted rule whose
+`when.repositoryTrust` held the trust level resolved by the trusted layers
+also matches the declared level, so a trusted `manual`/`deny` rule never stops
+applying. Project `policyRules` are tagged `source: "project"`, and their free
+text is marked before it reaches the reviewer prompt, user-facing reasons, or
+the audit log: the `id` becomes `project:` followed by at most 64 characters
+from `[A-Za-z0-9._-]` (suffixed `-2`, `-3`, ... on a clash), and the `reason`
+becomes a single line of at most 200 characters behind the prefix
+`[repository-defined rule, not operator policy] `.
+
 Two optional files can also join these layers: a trusted config shared by
 every harness and a harness-neutral project file. Without them nothing
 changes; see
@@ -798,6 +809,49 @@ written by the model or returned by tools is quoted line by line, so it cannot
 imitate a user message. The transcript is only read from that conversation's
 own log directory.
 
+### Reviewer backends
+
+The backend is chosen from `model`:
+
+- **System One models** (see [Jev System One reviewer](#jev-system-one-reviewer)
+  for the models and variables) are called directly on the provider API.
+  Export the key in the environment agy is started from: agy passes its own
+  environment to hooks.
+- **Any other model** (for example `openai/gpt-6-luna` on a ChatGPT
+  subscription) runs through the OpenCode CLI you already use, so its login
+  and subscription apply. Each review is one `opencode run` against the
+  OpenCode background service, with the reviewer prompt and the strict text
+  decision format, in a private reviewer location outside the workspace
+  (`$XDG_RUNTIME_DIR/antigravity-permission-reviewer-<uid>/opencode-location`,
+  or the system temp directory when `XDG_RUNTIME_DIR` is not a private
+  directory). That location's `.opencode/opencode.json`, written and checked by
+  the hook on every review, disables every OpenCode plugin except the built-in
+  providers and model catalog (so no tool, MCP server, skill, `AGENTS.md`
+  instruction, or globally installed `opencode-permission-reviewer` is loaded),
+  defines a reviewer agent that denies every permission and runs a single
+  step, and hard-denies tool use by policy. The evidence goes to the process
+  on stdin only; the `opencode` binary is taken from an absolute `PATH` entry
+  outside the workspace; the process gets only `HOME`, those `PATH` entries,
+  the `XDG_*` base directories and a fixed locale, never `--auto`, and is
+  killed with its process group on timeout or oversized output. After the run
+  the hook reads the session back (`opencode session export`) and accepts the
+  answer only if it is exactly one valid decision, from the configured model
+  and variant, in that session, agent and location, with no tool calls or
+  attachments; the audit records the model that actually answered. The
+  session is then deleted (unless `retainReviewSessions` is set).
+
+  Requirements: OpenCode 2 on agy's `PATH`, its background service running
+  (`opencode service start`), and the model's provider authenticated in
+  OpenCode (`opencode auth login`). The `outputFormat` setting does not apply
+  (structured output needs the host plugin); the text format is always used.
+  A review costs a few tenths of a second of process start-up on top of the
+  model's own latency.
+
+When the backend cannot run (no key, no `opencode`, service stopped, model not
+in OpenCode's catalog, invalid output, timeout), the call takes the
+failure-safe route and the reason says how to fix it. `doctor` checks either
+backend without calling the model.
+
 ### Decision mapping
 
 | Review result       | agy decision   | Effect                                                                              |
@@ -807,8 +861,8 @@ own log directory.
 | Escalate to a human | `force_ask`    | agy always asks the user (with `escalationMode: "deny"`, escalations become `deny`) |
 
 No internal failure becomes an approval: invalid input, a configuration that
-cannot be loaded or is degraded, a missing API key, a reviewer error, and the
-review deadline all take the failure-safe route (`force_ask` or `deny` according to
+cannot be loaded or is degraded, a missing API key or `opencode`, a reviewer
+error, and the review deadline all take the failure-safe route (`force_ask` or `deny` according to
 `escalationMode`). The hook answers `deny` on its own before agy's timeout,
 and if it crashes or exceeds the timeout anyway, agy blocks the call.
 
@@ -821,14 +875,11 @@ escalation is effectively a denial there.
 
 ### Setup from source
 
-Requires a checkout with dependencies installed (`bun install`), agy, and a
-System One reviewer model with its API key (see
-[Jev System One reviewer](#jev-system-one-reviewer) for the models and
-variables). The built-in default `openai/gpt-6-luna` cannot run in a hook, so
-set `model` in the `harnesses.antigravity` section of the shared config (as in
-the example above) or in `~/.gemini/config/permission-reviewer.jsonc`. Export
-the key in the environment agy is started from: agy passes its own environment
-to hooks.
+Requires a checkout with dependencies installed (`bun install`), agy, and one
+of the two reviewer backends below. Set `model` (and `variant`) in the
+`harnesses.antigravity` section of the shared config (as in the example above)
+or in `~/.gemini/config/permission-reviewer.jsonc`; without it the built-in
+default `openai/gpt-6-luna` (variant `medium`) is used through OpenCode.
 
 ```bash
 # Register the hook in ~/.gemini/config/hooks.json (preview first)
@@ -838,7 +889,7 @@ bun packages/antigravity/src/cli.ts init
 # Or for one repository, in <repo>/.agents/hooks.json
 bun packages/antigravity/src/cli.ts init --project --directory /path/to/repo
 
-# Check registration, config, model, API key and agy
+# Check registration, config, model, API key or OpenCode, and agy
 bun packages/antigravity/src/cli.ts doctor
 
 # Remove only the reviewer's registration
@@ -867,10 +918,13 @@ default, with `hostGeneration: "antigravity"`. The project config lives in
 
 ### Limitations
 
-- **System One models only.** A hook has no host session to run a chat
-  reviewer in, so only System One models, called directly on the provider API,
-  can review. Any other model sends every reviewed call to the failure-safe
-  route.
+- **OpenCode route requirements.** Models other than System One need OpenCode
+  2 with its background service already running; the hook never starts it, but
+  if the service stops between the hook's check and the run, `opencode run`
+  may start it with the hook's minimal environment. `doctor` cannot verify the
+  provider login, quota or the model's answer without spending a review. A run
+  cut short by the review deadline can leave its session in the OpenCode
+  history.
 - **No reasoning escalation reviewer.** `escalationReviewer` is ignored; a
   System One escalation goes straight to the human (or is denied).
 - **No TUI.** agy shows its own prompt for escalations.

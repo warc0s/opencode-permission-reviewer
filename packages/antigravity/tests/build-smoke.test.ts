@@ -48,7 +48,9 @@ describe("antigravity build", () => {
       cmd: [process.execPath, CLI, "--help"],
       cwd: home,
       // Only a temp HOME and PATH: no API keys, no real config, no network.
-      env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      // A fixed system PATH: never a user-installed `opencode` that could reach a
+      // real background service and spend a model call.
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
       stdout: "pipe",
       stderr: "pipe",
     })

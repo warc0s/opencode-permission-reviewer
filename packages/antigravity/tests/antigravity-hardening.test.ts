@@ -80,6 +80,15 @@ function io(overrides: Partial<CliIO> = {}): CliIO {
     stderr: (text) => err.push(text),
     selfCommand: SELF,
     agyVersion: async () => "agy 1.5.21",
+    // doctor never runs the real OpenCode in tests.
+    openCodeExec: async () => ({
+      exitCode: null,
+      stdout: "",
+      stderr: "",
+      timedOut: false,
+      aborted: false,
+      spawnError: "not run in tests",
+    }),
     ...overrides,
   }
 }
@@ -200,7 +209,9 @@ describe("A3 decision that cannot be written", () => {
     writeFileSync(payload, JSON.stringify(fixturePayload(home, workspace)))
     const child = Bun.spawn(["bash", "-c", script, "hook-test", process.execPath, CLI, payload], {
       cwd: home,
-      env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      // A fixed system PATH: never a user-installed `opencode` that could reach a
+      // real background service and spend a model call.
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -241,7 +252,9 @@ describe("A4 watchdog audit", () => {
     // stdin never closes: the watchdog answers before the input timeout.
     const child = Bun.spawn([process.execPath, CLI, "hook", "--hook-timeout", "1"], {
       cwd: home,
-      env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      // A fixed system PATH: never a user-installed `opencode` that could reach a
+      // real background service and spend a model call.
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",

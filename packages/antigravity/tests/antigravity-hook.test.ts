@@ -159,11 +159,11 @@ describe("deterministic layers run without the model", () => {
 })
 
 describe("failures never auto-approve", () => {
-  test("unsupported model asks, says how to fix it, and calls no model", async () => {
+  test("an OpenCode model without opencode on PATH asks, says how to fix it, and calls no model", async () => {
     const outcome = await run({ config: config({ model: "openai/gpt-6-luna" }) })
     expect(outcome.decision.decision).toBe("force_ask")
-    expect(outcome.decision.reason).toContain("harnesses")
-    expect(outcome.decision.reason).toContain("antigravity")
+    expect(outcome.decision.reason).toContain("`opencode`")
+    expect(outcome.decision.reason).toContain("System One model")
     expect(outcome.result.decisionSource).toBe("failure-safe")
     expect(calls).toHaveLength(0)
   })

@@ -54,6 +54,15 @@ function io(overrides: Partial<CliIO> = {}): CliIO {
     stderr: (text) => err.push(text),
     selfCommand: "'/usr/bin/bun' '/opt/reviewer/cli.ts'",
     agyVersion: async () => "agy 1.5.21",
+    // doctor never runs the real OpenCode in tests.
+    openCodeExec: async () => ({
+      exitCode: null,
+      stdout: "",
+      stderr: "",
+      timedOut: false,
+      aborted: false,
+      spawnError: "not run in tests",
+    }),
     ...overrides,
   }
 }
@@ -217,7 +226,8 @@ describe("doctor", () => {
     expect(await cli(["doctor", "--json"], { agyVersion: async () => undefined })).toBe(1)
     const report = JSON.parse(out.join("")) as { checks: Array<{ status: string; name: string }> }
     const failed = report.checks.filter((check) => check.status === "fail").map((c) => c.name)
-    expect(failed).toEqual(["registration", "model"])
+    // The default model runs through OpenCode, which is not on this PATH.
+    expect(failed).toEqual(["registration", "opencode"])
     expect(report.checks.find((check) => check.name === "agy")?.status).toBe("warn")
   })
 
@@ -296,7 +306,9 @@ describe("hook process", () => {
     const child = Bun.spawn([process.execPath, CLI, "hook", ...args], {
       cwd: home,
       // Only a temp HOME and PATH: no API keys, no real config, no network.
-      env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      // A fixed system PATH: never a user-installed `opencode` that could reach a
+      // real background service and spend a model call.
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
       stdin: new Blob([stdin]),
       stdout: "pipe",
       stderr: "pipe",

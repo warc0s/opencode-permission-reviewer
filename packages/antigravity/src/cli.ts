@@ -6,7 +6,7 @@
  *   hook       the PreToolUse entry agy runs (JSON on stdin, decision on stdout)
  *   init       register the hook in agy's hooks.json (idempotent)
  *   uninstall  remove only the reviewer's registration
- *   doctor     check registration, config, model, API key and agy
+ *   doctor     check registration, config, model, API key or OpenCode, and agy
  *   script     print a hash-checked SSH command for a local script
  */
 import { spawn, type ChildProcess } from "node:child_process"
@@ -70,6 +70,13 @@ import {
   projectHooksPath,
   projectHooksPaths,
 } from "./paths.ts"
+import {
+  locateOpenCode,
+  spawnOpenCode,
+  workspaceRoots,
+  type OpenCodeExec,
+} from "./opencode-process.ts"
+import { checkOpenCodeBackend } from "./opencode-reviewer.ts"
 import { KNOWN_RISK_TOOLS, uncoveredRiskTools } from "./tool-coverage.ts"
 
 const NAME = ANTIGRAVITY.cliName
@@ -84,6 +91,8 @@ export interface CliIO {
   selfCommand: string
   /** `agy --version`, or undefined when agy is not available. */
   agyVersion(): Promise<string | undefined>
+  /** Runs `opencode` for doctor's checks of the OpenCode reviewer route. */
+  openCodeExec: OpenCodeExec
 }
 
 if (import.meta.main) {
@@ -503,11 +512,12 @@ function report(
 
 function configWarnings(config: ReviewerConfig, io: CliIO): string[] {
   const warnings: string[] = []
-  if (!isSystemOneReviewerModel(config.model))
-    warnings.push(
-      `model "${config.model}" cannot review agy calls (System One models only); every reviewed call will go to the human until "harnesses": { "antigravity": { "model": … } } is set in ${sharedConfigPath()}`,
-    )
-  else if (!io.env[systemOneApiKeyName(config.model)]?.trim())
+  if (!isSystemOneReviewerModel(config.model)) {
+    if (locateOpenCode(io.env, workspaceRoots([io.cwd], io.home)) === undefined)
+      warnings.push(
+        `model "${config.model}" is reviewed through the OpenCode CLI, but no \`opencode\` executable is on PATH; every reviewed call will take the failure-safe route until OpenCode 2 is installed (and its background service running) or "harnesses": { "antigravity": { "model": … } } in ${sharedConfigPath()} names a System One model`,
+      )
+  } else if (!io.env[systemOneApiKeyName(config.model)]?.trim())
     warnings.push(
       `${systemOneApiKeyName(config.model)} is not set; agy must run with it in its environment`,
     )
@@ -599,10 +609,18 @@ async function runDoctor(argv: string[], io: CliIO): Promise<number> {
     })
   if (!isSystemOneReviewerModel(config.model)) {
     checks.push({
-      status: "fail",
-      name: "model",
-      detail: `"${config.model}" is not a System One model; agy hooks can only use System One reviewers. Set "harnesses": { "antigravity": { "model": "…" } } in ${sharedConfigPath()}`,
+      status: "ok",
+      name: "reviewer backend",
+      detail: `${config.model} runs through the OpenCode CLI (isolated, tool-free reviewer session)`,
     })
+    checks.push(
+      ...(await checkOpenCodeBackend(config, {
+        env: io.env,
+        home: io.home,
+        exec: io.openCodeExec,
+        untrustedRoots: [directory],
+      })),
+    )
   } else {
     checks.push({ status: "ok", name: "model", detail: `${config.model} is supported` })
     const keyName = systemOneApiKeyName(config.model)
@@ -931,6 +949,7 @@ function processIO(): CliIO {
     stderr: (text) => process.stderr.write(text),
     selfCommand: `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(import.meta.url))}`,
     agyVersion: probeAgyVersion,
+    openCodeExec: spawnOpenCode,
   }
 }
 

@@ -30,6 +30,7 @@ import {
   normalizeAntigravityToolCall,
   type NormalizedAntigravityRequest,
 } from "./permission-codec.ts"
+import type { OpenCodeExec } from "./opencode-process.ts"
 import { createAntigravityReviewer } from "./reviewer-backend.ts"
 import { createAntigravityContextReader } from "./transcript-reader.ts"
 
@@ -95,6 +96,9 @@ export interface RunHookOptions {
   loadConfig?: ((directory: string | undefined) => ReviewerConfig) | undefined
   /** Reviewer model transport (the provider API by default). */
   invoke?: SystemOneInvoke | undefined
+  /** OpenCode process executor for non-System One models (spawns the real
+   *  `opencode` by default). */
+  openCodeExec?: OpenCodeExec | undefined
   evidenceProviders?: (() => EvidenceProvider[]) | undefined
   /** Audit sink; the configured JSONL writer when omitted, none when null. */
   audit?: ((record: ReviewAuditRecord) => Promise<void>) | null | undefined
@@ -197,6 +201,8 @@ export async function runHook(options: RunHookOptions): Promise<HookOutcome> {
         const reviewer = createAntigravityReviewer(config, {
           env: options.env,
           invoke: options.invoke,
+          openCodeExec: options.openCodeExec,
+          untrustedRoots: [parsed.payload.cwd, current.worktree, current.evidenceDirectory],
           home: options.home,
         })
         const providers = options.evidenceProviders ?? defaultEvidenceProviders

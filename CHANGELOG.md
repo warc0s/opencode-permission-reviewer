@@ -20,8 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Antigravity CLI (`agy`) adapter, in development and not yet published: a
   `PreToolUse` hook that reviews every tool call except a short list of
   read-only tools with the same engine and answers `auto_approve`, `deny`, or
-  `force_ask`. It supports System One reviewer models only and keeps no state
-  between calls. See the README.
+  `force_ask`. It keeps no state between calls. See the README.
+- Antigravity adapter: a second reviewer backend for every model that is not
+  System One (including the default `openai/gpt-6-luna`). It runs the review
+  through the installed OpenCode 2 CLI and its background service, so the
+  user's OpenCode login (for example a ChatGPT subscription) applies, in an
+  isolated reviewer location where no tool, MCP server, skill, instruction
+  file, or other plugin is loaded and the reviewer agent denies every
+  permission. Only one valid decision from the configured model and variant is
+  accepted; anything else, or a missing `opencode` or stopped service, takes
+  the failure-safe route with a reason that says how to fix it. `doctor`
+  checks the binary, its version, the service, and the model in OpenCode's
+  catalog without calling the model.
 - `ARCHITECTURE.md` describing the engine, the host ports, harness
   profiles, and how to add a harness.
 
@@ -32,6 +42,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory that is unset or relative now degrades the run (no automatic
   approval) instead of silently falling back to defaults. Trusted paths are
   never resolved against the working directory.
+- A project file that declares `repositoryTrust: "untrusted"` no longer stops
+  trusted rules scoped to the previous trust level from matching: those rules
+  also match the declared level, so a trusted `manual` or `deny` rule keeps
+  applying.
+- Project policy rules now reach the reviewer prompt, user-facing reasons, and
+  the audit log with their provenance marked: the id is prefixed `project:`
+  and limited to `[A-Za-z0-9._-]` (64 characters), and the reason is a single
+  line of at most 200 characters prefixed
+  `[repository-defined rule, not operator policy] `. Tooling that matched
+  project rule ids or reasons verbatim must use the new form.
+- An audit path that starts with `~` is no longer written anywhere when the
+  home directory is unset or relative; each lost record is reported through
+  the audit failure log instead of landing in the working directory. Absolute
+  audit paths are unchanged.
 - JSONC configuration files with many trailing commas parse in linear time.
 - The review engine reads harness names, config paths, the default audit path,
   and CLI names from a harness profile instead of hardcoding OpenCode. OpenCode

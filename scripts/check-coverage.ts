@@ -20,14 +20,14 @@ const MIN_GLOBAL_LINE_PCT = 90
 // Modules whose coverage is a safety invariant: a line drop here is a likely
 // behavioral regression, not a cosmetic gap.
 const CRITICAL_MODULES: ReadonlySet<string> = new Set([
-  "src/decision.ts",
-  "src/escalation.ts",
-  "src/policy.ts",
-  "src/policy/policy-engine.ts",
-  "src/emergency-brake.ts",
-  "src/opencode/event-normalizer.ts",
-  "src/opencode/reply-transport.ts",
-  "src/redact.ts",
+  "packages/core/src/decision.ts",
+  "packages/core/src/escalation.ts",
+  "packages/core/src/policy.ts",
+  "packages/core/src/policy/policy-engine.ts",
+  "packages/core/src/emergency-brake.ts",
+  "packages/opencode/src/opencode/event-normalizer.ts",
+  "packages/opencode/src/opencode/reply-transport.ts",
+  "packages/core/src/redact.ts",
 ])
 
 interface FileCoverage {

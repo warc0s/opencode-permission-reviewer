@@ -6,22 +6,24 @@ import { createHash } from "node:crypto"
 import { isBasetenSystemOne, isLiquidSystemOne } from "./providers.mjs"
 import { assert, sha256 } from "./util.mjs"
 
+// The host-neutral engine lives in the private core workspace package.
+const CORE_SRC = "packages/core/src"
 // Git blob hashes of the security-critical files actually inspected for this kit.
 export const PINNED_BLOBS = {
-  "src/policy.ts": "72dc68cc8de6f536b196e3ffbe840f8b2236cd01",
-  "src/context.ts": "33daf9e5ac2c02d7e12cf4f8057cb1dc34a685fe",
-  "src/config.ts": "526a96f1d6211db8eac98ebb983fe4294f1c649b",
-  "src/decision.ts": "ad3443f3bf2ca1b34b3b23e8115c79148e19238b",
-  "src/policy/policy-engine.ts": "b4470dc188d956cc0ed25454c2d34465110fe1be",
-  "src/escalation.ts": "947f5ed665600927e21be343995cdc4993a45f5a",
-  "src/core/review-engine.ts": "3491023ea7d53fcb85f4e7597546bdd749e6d085",
-  "src/emergency-brake.ts": "f583b97b7d917b785c39ab208faa80b45fb6b6e8",
-  "src/redact.ts": "27f14d86cee160ca4d759b13bc681212ddc649c5",
-  "src/capability/command-parser.ts": "926def261a0f1af1eec4a5991a89eb24da32af59",
-  "src/capability/bash-analyzer.ts": "86e5b6eabba376a087a99fed4cfa13185c9819ca",
-  "src/shell-lexer.ts": "eaf40e0f9a66f82e61ff4c38532c103c37f82759",
-  "src/capability/heredoc-extractor.ts": "de3c1bb00f5d7e430c86845455ce6de6b1c94f6c",
-  "src/system-one/review.ts": "af86e3e95bcb19d7ef892612982ce8515a07f52a",
+  "packages/core/src/policy.ts": "72dc68cc8de6f536b196e3ffbe840f8b2236cd01",
+  "packages/core/src/context.ts": "33daf9e5ac2c02d7e12cf4f8057cb1dc34a685fe",
+  "packages/core/src/config.ts": "526a96f1d6211db8eac98ebb983fe4294f1c649b",
+  "packages/core/src/decision.ts": "ad3443f3bf2ca1b34b3b23e8115c79148e19238b",
+  "packages/core/src/policy/policy-engine.ts": "b4470dc188d956cc0ed25454c2d34465110fe1be",
+  "packages/core/src/escalation.ts": "947f5ed665600927e21be343995cdc4993a45f5a",
+  "packages/core/src/core/review-engine.ts": "3491023ea7d53fcb85f4e7597546bdd749e6d085",
+  "packages/core/src/emergency-brake.ts": "f583b97b7d917b785c39ab208faa80b45fb6b6e8",
+  "packages/core/src/redact.ts": "27f14d86cee160ca4d759b13bc681212ddc649c5",
+  "packages/core/src/capability/command-parser.ts": "926def261a0f1af1eec4a5991a89eb24da32af59",
+  "packages/core/src/capability/bash-analyzer.ts": "86e5b6eabba376a087a99fed4cfa13185c9819ca",
+  "packages/core/src/shell-lexer.ts": "eaf40e0f9a66f82e61ff4c38532c103c37f82759",
+  "packages/core/src/capability/heredoc-extractor.ts": "de3c1bb00f5d7e430c86845455ce6de6b1c94f6c",
+  "packages/core/src/system-one/review.ts": "af86e3e95bcb19d7ef892612982ce8515a07f52a",
 }
 const gitBlob = (bytes) =>
   createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")
@@ -36,18 +38,22 @@ export async function sourceSnapshot(repo) {
         throw new Error(`Source symlink is not supported for a reproducible snapshot: ${relative}`)
       if (d.isDirectory()) await walk(join(dir, d.name), relative)
       else if (/\.(ts|tsx|js|json)$/.test(d.name))
-        files[`src/${relative}`] = sha256(
+        files[`${CORE_SRC}/${relative}`] = sha256(
           await readFile(join(dir, d.name)).then((b) => b.toString("utf8")),
         )
     }
   }
-  await walk(resolve(repo, "src"))
+  await walk(resolve(repo, CORE_SRC))
   const differences = []
   for (const [path, expected] of Object.entries(PINNED_BLOBS)) {
     const actual = gitBlob(await readFile(resolve(repo, path)))
     if (actual !== expected) differences.push({ path, expected, actual })
   }
-  const packageJSON = JSON.parse(await readFile(resolve(repo, "package.json"), "utf8"))
+  // The published OpenCode package carries the release version; the workspace
+  // root has none.
+  const packageJSON = JSON.parse(
+    await readFile(resolve(repo, "packages/opencode/package.json"), "utf8"),
+  )
   let pinnedCommit = null
   try {
     // The blob map gates source parity; record the checked-out commit for provenance.
@@ -116,15 +122,15 @@ export async function openPlugin(repo, { allowDrift = false, allowNode = false }
   const load = (path) => import(pathToFileURL(resolve(repo, path)).href)
   const [policy, context, config, decision, escalation, engine, parser, analyzer, systemOne] =
     await Promise.all([
-      load("src/policy.ts"),
-      load("src/context.ts"),
-      load("src/config.ts"),
-      load("src/decision.ts"),
-      load("src/escalation.ts"),
-      load("src/core/review-engine.ts"),
-      load("src/capability/command-parser.ts"),
-      load("src/capability/bash-analyzer.ts"),
-      load("src/system-one/review.ts"),
+      load(`${CORE_SRC}/policy.ts`),
+      load(`${CORE_SRC}/context.ts`),
+      load(`${CORE_SRC}/config.ts`),
+      load(`${CORE_SRC}/decision.ts`),
+      load(`${CORE_SRC}/escalation.ts`),
+      load(`${CORE_SRC}/core/review-engine.ts`),
+      load(`${CORE_SRC}/capability/command-parser.ts`),
+      load(`${CORE_SRC}/capability/bash-analyzer.ts`),
+      load(`${CORE_SRC}/system-one/review.ts`),
     ])
   assert(
     typeof context.buildEvidenceResult === "function" &&

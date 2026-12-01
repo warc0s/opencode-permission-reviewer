@@ -2,16 +2,20 @@ import { describe, expect, test } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
 
-// The review engine must stay harness-independent: only the OpenCode side may
-// reach into src/opencode/ or the OpenCode/OpenTUI/Solid packages, and only the
-// Antigravity side into src/antigravity/. The Antigravity adapter is a host of
-// its own: it may use the engine but nothing from OpenCode.
-const SRC = resolve(import.meta.dir, "../src")
-const OPENCODE_DIR = join(SRC, "opencode")
-const ANTIGRAVITY_DIR = join(SRC, "antigravity")
-const HOST_SIDE_DIRS = ["opencode", "cli", "ui", "antigravity"]
-const HOST_SIDE_FILES = ["index.ts", "tui.tsx", "runtime.ts"]
+// The review engine (packages/core) must stay harness-independent: it may not
+// reach any adapter package, OpenCode/OpenTUI/Solid, or anything outside its
+// own sources. Each adapter imports the engine only through the private
+// `@permission-reviewer/core` workspace specifier and never reaches the other
+// adapter. The Antigravity adapter is a host of its own: it may use the
+// engine but nothing from OpenCode.
+const PACKAGES = resolve(import.meta.dir, "../packages")
+const CORE_SRC = join(PACKAGES, "core", "src")
+const OPENCODE = join(PACKAGES, "opencode")
+const ANTIGRAVITY = join(PACKAGES, "antigravity")
 const FORBIDDEN_PACKAGE = /^(@opencode[^/]*\/|@opentui\/|solid-js(\/|$))/
+const ADAPTER_PACKAGE =
+  /^(opencode-permission-reviewer|antigravity-permission-reviewer)(\/|$)|^@permission-reviewer\//
+const CORE_SPECIFIER = "@permission-reviewer/core/"
 
 const SPECIFIER =
   /(?:\bimport|\bexport)\s[^"'`;]*?\bfrom\s*["']([^"']+)["']|\bimport\s*["']([^"']+)["']|\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/g
@@ -24,12 +28,6 @@ function sourceFiles(dir: string): string[] {
   })
 }
 
-function isHostSide(file: string): boolean {
-  const rel = relative(SRC, file).split(sep)
-  if (rel.length > 1) return HOST_SIDE_DIRS.includes(rel[0]!)
-  return HOST_SIDE_FILES.includes(rel[0]!)
-}
-
 function specifiers(source: string): string[] {
   return [...source.matchAll(SPECIFIER)].map((match) => (match[1] ?? match[2] ?? match[3])!)
 }
@@ -38,15 +36,36 @@ function inside(target: string, dir: string): boolean {
   return target === dir || target.startsWith(dir + sep)
 }
 
-function violation(file: string, specifier: string): boolean {
-  if (FORBIDDEN_PACKAGE.test(specifier)) return true
+/** Engine sources: no host package, no adapter, nothing outside core/src. */
+function engineViolation(file: string, specifier: string): boolean {
+  if (FORBIDDEN_PACKAGE.test(specifier) || ADAPTER_PACKAGE.test(specifier)) return true
   if (!specifier.startsWith(".")) return false
-  const target = resolve(dirname(file), specifier)
-  return inside(target, OPENCODE_DIR) || inside(target, ANTIGRAVITY_DIR)
+  return !inside(resolve(dirname(file), specifier), CORE_SRC)
 }
 
-/** Every source file reachable from `entry` through relative imports, plus
- *  the bare package specifiers they use. */
+/** Adapter sources: relative imports stay inside the adapter's own package,
+ *  the engine is reached only through the workspace specifier, and no
+ *  adapter names the other one. */
+function adapterViolation(
+  file: string,
+  specifier: string,
+  own: string,
+  forbidHostPackages: boolean,
+): boolean {
+  if (forbidHostPackages && FORBIDDEN_PACKAGE.test(specifier)) return true
+  if (specifier.startsWith(CORE_SPECIFIER)) return false
+  if (ADAPTER_PACKAGE.test(specifier)) return true
+  if (!specifier.startsWith(".")) return false
+  return !inside(resolve(dirname(file), specifier), own)
+}
+
+/** Resolve a workspace engine specifier to its file inside core/src. */
+function coreFile(specifier: string): string {
+  return join(CORE_SRC, specifier.slice(CORE_SPECIFIER.length))
+}
+
+/** Every source file reachable from `entry` through relative or workspace
+ *  imports, plus the bare package specifiers they use. */
 function reachable(entry: string): { files: string[]; packages: string[] } {
   const files = new Set<string>()
   const packages = new Set<string>()
@@ -56,11 +75,15 @@ function reachable(entry: string): { files: string[]; packages: string[] } {
     if (files.has(file)) continue
     files.add(file)
     for (const specifier of specifiers(readFileSync(file, "utf8"))) {
-      if (!specifier.startsWith(".")) {
+      const target = specifier.startsWith(CORE_SPECIFIER)
+        ? coreFile(specifier)
+        : specifier.startsWith(".")
+          ? resolve(dirname(file), specifier)
+          : undefined
+      if (target === undefined) {
         packages.add(specifier)
         continue
       }
-      const target = resolve(dirname(file), specifier)
       if (/\.(ts|tsx)$/.test(target)) pending.push(target)
     }
   }
@@ -85,45 +108,94 @@ describe("core boundary", () => {
       "./side-effect.ts",
       "../opencode/v1/context-reader.ts",
     ])
-    const engineFile = join(SRC, "core", "x.ts")
-    expect(violation(engineFile, "../opencode/types.ts")).toBe(true)
-    expect(violation(engineFile, "@opencode/plugin")).toBe(true)
-    expect(violation(engineFile, "@opentui/solid")).toBe(true)
-    expect(violation(engineFile, "solid-js")).toBe(true)
-    expect(violation(engineFile, "./ports.ts")).toBe(false)
-    expect(violation(engineFile, "../opencode-like.ts")).toBe(false)
-    expect(violation(engineFile, "../antigravity/hook.ts")).toBe(true)
-    expect(violation(engineFile, "../antigravity-like.ts")).toBe(false)
+    const engineFile = join(CORE_SRC, "core", "x.ts")
+    expect(engineViolation(engineFile, "@opencode/plugin")).toBe(true)
+    expect(engineViolation(engineFile, "@opentui/solid")).toBe(true)
+    expect(engineViolation(engineFile, "solid-js")).toBe(true)
+    expect(engineViolation(engineFile, "./ports.ts")).toBe(false)
+    expect(engineViolation(engineFile, "../config.ts")).toBe(false)
+    expect(engineViolation(engineFile, "../../package.json")).toBe(true)
+    expect(engineViolation(engineFile, "../../../opencode/src/runtime.ts")).toBe(true)
+    expect(engineViolation(engineFile, "opencode-permission-reviewer")).toBe(true)
+    expect(engineViolation(engineFile, "antigravity-permission-reviewer/package.json")).toBe(true)
+    expect(engineViolation(engineFile, "@permission-reviewer/core/config.ts")).toBe(true)
+    expect(engineViolation(engineFile, "@typesafe-ai/sdk")).toBe(false)
+
+    const opencodeFile = join(OPENCODE, "src", "opencode", "v2", "x.ts")
+    expect(adapterViolation(opencodeFile, "../../../package.json", OPENCODE, false)).toBe(false)
+    expect(
+      adapterViolation(opencodeFile, "@permission-reviewer/core/types.ts", OPENCODE, false),
+    ).toBe(false)
+    expect(adapterViolation(opencodeFile, "@opentui/core", OPENCODE, false)).toBe(false)
+    expect(adapterViolation(opencodeFile, "../../../../core/src/types.ts", OPENCODE, false)).toBe(
+      true,
+    )
+    expect(
+      adapterViolation(opencodeFile, "../../../../antigravity/src/hook.ts", OPENCODE, false),
+    ).toBe(true)
+    expect(adapterViolation(opencodeFile, "antigravity-permission-reviewer", OPENCODE, false)).toBe(
+      true,
+    )
+
+    const antigravityFile = join(ANTIGRAVITY, "src", "x.ts")
+    expect(adapterViolation(antigravityFile, "../package.json", ANTIGRAVITY, true)).toBe(false)
+    expect(adapterViolation(antigravityFile, "@opencode/plugin", ANTIGRAVITY, true)).toBe(true)
+    expect(adapterViolation(antigravityFile, "solid-js", ANTIGRAVITY, true)).toBe(true)
+    expect(adapterViolation(antigravityFile, "../../opencode/src/x.ts", ANTIGRAVITY, true)).toBe(
+      true,
+    )
   })
 
-  test("engine modules never import OpenCode code or host UI packages", () => {
-    const engine = sourceFiles(SRC).filter((file) => !isHostSide(file))
+  test("engine modules never import adapters, host packages, or files outside core", () => {
+    const engine = sourceFiles(CORE_SRC)
     expect(engine.length).toBeGreaterThan(0)
     const offenders = engine.flatMap((file) =>
       specifiers(readFileSync(file, "utf8"))
-        .filter((specifier) => violation(file, specifier))
-        .map((specifier) => `${relative(SRC, file)} -> ${specifier}`),
+        .filter((specifier) => engineViolation(file, specifier))
+        .map((specifier) => `${relative(PACKAGES, file)} -> ${specifier}`),
+    )
+    expect(offenders).toEqual([])
+  })
+
+  test("the OpenCode adapter stays inside its package and reaches the engine by name", () => {
+    const files = sourceFiles(join(OPENCODE, "src"))
+    expect(files.length).toBeGreaterThan(0)
+    const offenders = files.flatMap((file) =>
+      specifiers(readFileSync(file, "utf8"))
+        .filter((specifier) => adapterViolation(file, specifier, OPENCODE, false))
+        .map((specifier) => `${relative(PACKAGES, file)} -> ${specifier}`),
     )
     expect(offenders).toEqual([])
   })
 
   test("the Antigravity adapter never reaches OpenCode code or host UI packages", () => {
-    const entries = sourceFiles(ANTIGRAVITY_DIR)
+    const entries = sourceFiles(join(ANTIGRAVITY, "src"))
     expect(entries.length).toBeGreaterThan(0)
+    const direct = entries.flatMap((file) =>
+      specifiers(readFileSync(file, "utf8"))
+        .filter((specifier) => adapterViolation(file, specifier, ANTIGRAVITY, true))
+        .map((specifier) => `${relative(PACKAGES, file)} -> ${specifier}`),
+    )
+    expect(direct).toEqual([])
     const offenders = entries.flatMap((entry) => {
       const graph = reachable(entry)
       return [
         ...graph.files
-          .filter(
-            (file) =>
-              inside(file, OPENCODE_DIR) || (isHostSide(file) && !inside(file, ANTIGRAVITY_DIR)),
-          )
-          .map((file) => `${relative(SRC, entry)} reaches ${relative(SRC, file)}`),
+          .filter((file) => !inside(file, ANTIGRAVITY) && !inside(file, CORE_SRC))
+          .map((file) => `${relative(PACKAGES, entry)} reaches ${relative(PACKAGES, file)}`),
         ...graph.packages
           .filter((specifier) => FORBIDDEN_PACKAGE.test(specifier))
-          .map((specifier) => `${relative(SRC, entry)} reaches ${specifier}`),
+          .map((specifier) => `${relative(PACKAGES, entry)} reaches ${specifier}`),
       ]
     })
     expect([...new Set(offenders)]).toEqual([])
+  })
+
+  test("the workspace specifier and the real path load one engine module", async () => {
+    // The test preload isolates HOME through this singleton; a second copy
+    // would let adapter tests read the developer's real configuration.
+    const bySpecifier = await import("@permission-reviewer/core/config/loader.ts")
+    const byPath = await import(join(CORE_SRC, "config", "loader.ts"))
+    expect(bySpecifier).toBe(byPath)
   })
 })

@@ -10,9 +10,11 @@ const i = process.argv.indexOf("--repo")
 assert(i >= 0 && process.argv[i + 1], "Usage: bun tests/plugin-parity.mjs --repo /path/plugin")
 const repo = resolve(process.argv[i + 1])
 const adapter = await openPlugin(repo, { allowDrift: process.argv.includes("--allow-drift") })
-const coreDecision = await import(pathToFileURL(resolve(repo, "src/decision.ts")).href)
-const context = await import(pathToFileURL(resolve(repo, "src/context.ts")).href)
-const policy = await import(pathToFileURL(resolve(repo, "src/policy.ts")).href)
+const coreDecision = await import(
+  pathToFileURL(resolve(repo, "packages/core/src/decision.ts")).href
+)
+const context = await import(pathToFileURL(resolve(repo, "packages/core/src/context.ts")).href)
+const policy = await import(pathToFileURL(resolve(repo, "packages/core/src/policy.ts")).href)
 const data = await loadDataset(
   resolve(dirname(fileURLToPath(import.meta.url)), "../data/cases.jsonl"),
 )

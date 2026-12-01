@@ -308,3 +308,36 @@ describe("context reader", () => {
     expect(loads).toBe(1)
   })
 })
+
+describe("subagent conversations", () => {
+  // Captured from agy 1.5.21: inside a subagent the hook receives an empty
+  // `lastUserInput`, and the parent agent's task arrives as a SYSTEM step.
+  const SUBAGENT_ID = "49c7b5cc-02c6-4b0d-b30c-bfd1bd6ca12d"
+
+  test("the parent agent's task never counts as user intent", async () => {
+    const path = installTranscript(home, fixture("subagent-transcript_full.jsonl"), SUBAGENT_ID)
+    const subagent = payload({
+      conversationId: SUBAGENT_ID,
+      transcriptPath: path,
+      lastUserInput: "",
+    })
+    const reader = createAntigravityContextReader(subagent, home)
+    expect(reader.context().unavailable).toBeUndefined()
+
+    const intent = (await reader.intentMessages!(SUBAGENT_ID, "/workspace/project", 20)) as Array<{
+      info: { role?: string }
+    }>
+    expect(intent.filter((message) => message.info.role === "user")).toEqual([])
+
+    const messages = (await reader.messages(SUBAGENT_ID, "/workspace/project", 50)) as Array<{
+      info: { role?: string }
+      parts: Array<{ text?: string }>
+    }>
+    expect(messages.some((message) => message.info.role === "user")).toBe(false)
+    // The delegated task stays visible as context, attributed to the system.
+    const delegated = messages.find((message) =>
+      message.parts.some((part) => part.text?.includes("echo sub-probe-7")),
+    )
+    expect(delegated?.info.role).toBe("assistant")
+  })
+})

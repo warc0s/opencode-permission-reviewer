@@ -30,7 +30,10 @@ bun tests/plugin-parity.mjs --repo ../..
 
 The parity test exercises all 600 cases and three decision outcomes per case
 against the pinned plugin source. It verifies construction and core behavior,
-not whether the synthetic reference labels are correct.
+not whether the synthetic reference labels are correct. `--repo ../..` points
+at the repository root; the benchmark reads the engine from
+`packages/core/src` and the package version from
+`packages/opencode/package.json`.
 
 ## Configure and run
 
@@ -114,7 +117,11 @@ bun cli.mjs run --repo ../.. --models models.luna-medium.local.json \
 
 Repeat with the high-effort model file. The selector rejects a different corpus,
 plugin source, incomplete run, repeated run, or transport-failed source. It
-stores hashes and the parent run fingerprint instead of a local path.
+stores hashes and the parent run fingerprint instead of a local path. The
+plugin source hash (`sourceSha256`) covers only the engine sources in
+`packages/core/src`. Since the workspace layout it no longer hashes the old
+top-level `src/`, so runs and difficult subsets recorded before that change do
+not match the current source and cannot seed new follow-up runs.
 
 Raw `runs/` and `reviews/` stay local and private. They can contain prompts,
 provider responses, rationale text, endpoint details, and usage metadata.

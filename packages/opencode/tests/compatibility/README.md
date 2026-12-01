@@ -1,13 +1,14 @@
 # Real-host compatibility matrix
 
-Build with `bun run build`, install pytest (`python -m pip install pytest==9.1.1`)
-in a disposable Python environment, install the pinned hosts and run the suite:
+Run every command from the repository root. Build with `bun run build`,
+install pytest (`python -m pip install pytest==9.1.1`) in a disposable Python
+environment, install the pinned hosts and run the suite:
 
 ```bash
-HOST_GENERATION=v1 bun tests/compatibility/install-hosts.ts
-HOST_GENERATION=v2 bun tests/compatibility/install-hosts.ts
+HOST_GENERATION=v1 bun packages/opencode/tests/compatibility/install-hosts.ts
+HOST_GENERATION=v2 bun packages/opencode/tests/compatibility/install-hosts.ts
 export OPENCODE_V1_1_18_29=/absolute/path/to/opencode-1.18.29  # one per printed line
-python -m pytest tests/compatibility -q
+python -m pytest packages/opencode/tests/compatibility -q
 ```
 
 `install-hosts.ts` installs each pinned Linux binary in a new temporary
@@ -44,7 +45,7 @@ before continuing:
 
 ```bash
 HOST_GENERATION=v2 PYTHON=/path/to/python-with-pytest \
-  bun tests/compatibility/verify-host-window.ts
+  bun packages/opencode/tests/compatibility/verify-host-window.ts
 ```
 
 `V1_HOST_VERSION` or `V2_HOST_VERSION` selects one release for the functional
@@ -55,16 +56,16 @@ pinned matrix.
 The `host compatibility advisory` workflow runs daily. It reports registry
 releases newer than the reference and runs the functional suites against the
 current `latest` host of each generation (`HOST_RELEASE=latest
-bun tests/compatibility/install-hosts.ts`). That host is unpinned, so the
+bun packages/opencode/tests/compatibility/install-hosts.ts`). That host is unpinned, so the
 workflow is advisory and never gates merges; a failure means the next host
 bump needs work before it is pinned.
 
 The V2 server and TUI compile against the minimum supported plugin SDK while
 the real-host matrix exercises the pinned host binaries.
 
-`tests/live-v2-smoke.ts` is the paid-provider smoke for a fresh V2 host. Its
-fixture uses a placeholder plugin path that must point at the checkout before
-starting the host. Set `REVIEWER_LIVE_DIRECTORY` when running against a
+`packages/opencode/tests/live-v2-smoke.ts` is the paid-provider smoke for a
+fresh V2 host. Its fixture uses a placeholder plugin path that must point at
+the checkout's `packages/opencode` directory before starting the host. Set `REVIEWER_LIVE_DIRECTORY` when running against a
 disposable fixture copy, `REVIEWER_LIVE_PASSWORD` for a registered service,
 and `REVIEWER_LIVE_AUDIT_PATH` when trusted global config overrides the
 default audit path. The smoke proves a real allow and execution, an LLM denial,
@@ -90,10 +91,10 @@ The TUI module opens real PTYs and verifies visible reviewing and terminal
 states. No provider account, key, or paid inference is required.
 
 Without `PLUGIN_PACKAGE_PATH`, the functional tests load this checkout's built
-package. To validate installation, run `PACKAGE_MANAGER=npm bun
-tests/compatibility/install-package.ts` or use `PACKAGE_MANAGER=bun`, then set
-`PLUGIN_PACKAGE_PATH` to its returned `packagePath`. Packing and installation
-disable lifecycle scripts. CI exercises both installed graphs.
+package (`packages/opencode`). To validate installation, run
+`PACKAGE_MANAGER=npm bun packages/opencode/tests/compatibility/install-package.ts`
+or use `PACKAGE_MANAGER=bun`, then set `PLUGIN_PACKAGE_PATH` to its returned
+`packagePath`. Packing and installation disable lifecycle scripts. CI exercises both installed graphs.
 
 Temporary host logs, audit records, and terminal captures remain under pytest's
 temporary directory for diagnosis. These artifacts must not be committed.

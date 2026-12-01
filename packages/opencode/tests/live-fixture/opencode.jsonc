@@ -3,9 +3,9 @@
   // NOTE: the absolute plugin paths below must point at your local checkout
   // of opencode-permission-reviewer before running the live harness.
   "plugin": [
-    "/absolute/path/to/opencode-permission-reviewer/tests/live-driver-plugin.ts",
+    "/absolute/path/to/opencode-permission-reviewer/packages/opencode/tests/live-driver-plugin.ts",
     [
-      "/absolute/path/to/opencode-permission-reviewer",
+      "/absolute/path/to/opencode-permission-reviewer/packages/opencode",
       {
         "model": "openai/gpt-6-luna",
         "variant": "medium",

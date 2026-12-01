@@ -17,6 +17,12 @@ Check the provider's current terms and account usage before increasing volume.
   remain missing model decisions.
 - Runs record corpus, source, harness, model, transport, output profile,
   variant, seed, and settings. A resumed run must match its fingerprint.
+- The recorded source is a SHA-256 over the engine sources in
+  `packages/core/src` (`sourceSha256`), together with the Git blobs of the
+  security-critical engine files and the commit. Adapter code in
+  `packages/opencode` and `packages/antigravity` is not part of the hash.
+  Runs and subsets recorded before the workspace layout hashed the former
+  top-level `src/` and therefore no longer match.
 
 ## OpenCode V1 subscription transport
 

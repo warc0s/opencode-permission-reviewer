@@ -84,24 +84,24 @@ jobs:
         env:
           HOST_GENERATION: ${{ matrix.host }}
         run: |
-          bun tests/compatibility/install-hosts.ts
+          bun packages/opencode/tests/compatibility/install-hosts.ts
           if [ "$HOST_GENERATION" = v2 ]; then
-            HOST_GENERATION=v1 bun tests/compatibility/install-hosts.ts
+            HOST_GENERATION=v1 bun packages/opencode/tests/compatibility/install-hosts.ts
           fi
       - name: Install the packed plugin without lifecycle scripts
         env:
           PACKAGE_MANAGER: ${{ matrix.package-manager }}
-        run: bun tests/compatibility/install-package.ts
+        run: bun packages/opencode/tests/compatibility/install-package.ts
       - name: Exercise real hosts with isolated config and synthetic models
         env:
           HOST_GENERATION: ${{ matrix.host }}
         run: |
           if [ "$HOST_GENERATION" = v1 ]; then
-            python -m pytest tests/compatibility/test_opencode_v1.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
-            python -m pytest tests/compatibility/test_tui.py -k v1 -q
+            python -m pytest packages/opencode/tests/compatibility/test_opencode_v1.py packages/opencode/tests/compatibility/test_evidence_recovery.py packages/opencode/tests/compatibility/test_local_evidence.py -q
+            python -m pytest packages/opencode/tests/compatibility/test_tui.py -k v1 -q
           else
-            python -m pytest tests/compatibility/test_opencode_v2.py tests/compatibility/test_v2_reviewer.py tests/compatibility/test_v2_analysis_regressions.py tests/compatibility/test_rollback.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
-            python -m pytest tests/compatibility/test_tui.py -k v2 -q
+            python -m pytest packages/opencode/tests/compatibility/test_opencode_v2.py packages/opencode/tests/compatibility/test_v2_reviewer.py packages/opencode/tests/compatibility/test_v2_analysis_regressions.py packages/opencode/tests/compatibility/test_rollback.py packages/opencode/tests/compatibility/test_evidence_recovery.py packages/opencode/tests/compatibility/test_local_evidence.py -q
+            python -m pytest packages/opencode/tests/compatibility/test_tui.py -k v2 -q
           fi
 
   # Stable required-check name for branch protection. Matrix leg names change

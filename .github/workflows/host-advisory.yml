@@ -18,7 +18,7 @@ jobs:
         with:
           bun-version: "1.3.14"
       - name: Report releases outside the verified matrix
-        run: bun tests/compatibility/host-advisory.ts
+        run: bun packages/opencode/tests/compatibility/host-advisory.ts
 
   # Canary: run the functional suites against the current registry release.
   # It lives outside the ci workflow so a host regression never blocks merges;
@@ -46,15 +46,15 @@ jobs:
         env:
           HOST_GENERATION: ${{ matrix.host }}
           HOST_RELEASE: latest
-        run: bun tests/compatibility/install-hosts.ts
+        run: bun packages/opencode/tests/compatibility/install-hosts.ts
       - name: Exercise the latest host with isolated config and synthetic models
         env:
           HOST_GENERATION: ${{ matrix.host }}
         run: |
           if [ "$HOST_GENERATION" = v1 ]; then
-            python -m pytest tests/compatibility/test_opencode_v1.py tests/compatibility/test_local_evidence.py -q
-            python -m pytest tests/compatibility/test_tui.py -k v1 -q
+            python -m pytest packages/opencode/tests/compatibility/test_opencode_v1.py packages/opencode/tests/compatibility/test_local_evidence.py -q
+            python -m pytest packages/opencode/tests/compatibility/test_tui.py -k v1 -q
           else
-            python -m pytest tests/compatibility/test_opencode_v2.py tests/compatibility/test_v2_reviewer.py tests/compatibility/test_local_evidence.py -q
-            python -m pytest tests/compatibility/test_tui.py -k v2 -q
+            python -m pytest packages/opencode/tests/compatibility/test_opencode_v2.py packages/opencode/tests/compatibility/test_v2_reviewer.py packages/opencode/tests/compatibility/test_local_evidence.py -q
+            python -m pytest packages/opencode/tests/compatibility/test_tui.py -k v2 -q
           fi

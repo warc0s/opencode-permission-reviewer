@@ -1,6 +1,7 @@
 name: release
 
-# Pushing a `v*` tag builds and publishes the package with provenance, then
+# Pushing a `v*` tag builds and publishes the OpenCode package
+# (`packages/opencode`, npm `opencode-permission-reviewer`) with provenance, then
 # creates checksums, an SBOM, and a GitHub Release. Manual dispatch retries an
 # existing tag without moving it.
 #
@@ -64,7 +65,8 @@ jobs:
 
       # Guard against mistags BEFORE any toolchain or dependency code runs:
       # the tag must point at HEAD, HEAD must descend from origin/main, and
-      # the tag version must equal package.json's. Pure git + shell (no bun,
+      # the tag version must equal packages/opencode/package.json's (the only
+      # package this workflow releases). Pure git + shell (no bun,
       # no node) so an invalid tag fails without executing anything from the
       # dependency tree.
       - name: Verify tag (pre-install gate)
@@ -74,9 +76,9 @@ jobs:
           set -euo pipefail
           [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{}")" = "$(git rev-parse HEAD)" ]
           git merge-base --is-ancestor HEAD origin/main
-          pkg_version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json | head -1)
+          pkg_version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' packages/opencode/package.json | head -1)
           if [ "$RELEASE_TAG" != "v$pkg_version" ]; then
-            echo "Tag $RELEASE_TAG is not v + package.json version $pkg_version"
+            echo "Tag $RELEASE_TAG is not v + packages/opencode/package.json version $pkg_version"
             exit 1
           fi
 
@@ -96,13 +98,21 @@ jobs:
       - name: Build
         run: bun run check
 
-      # Pack into a tarball and verify the ship set.
+      # Pack the OpenCode workspace into a tarball at the repository root and
+      # verify the ship set. Only this package is ever packed: the private core
+      # and the Antigravity adapter never reach `artifacts/`.
       - name: Pack
         run: |
+          set -euo pipefail
           mkdir -p artifacts
-          npm pack --ignore-scripts --pack-destination artifacts
+          (cd packages/opencode && npm pack --ignore-scripts --pack-destination ../../artifacts)
           set -- artifacts/*.tgz
           [ "$#" -eq 1 ] && [ -f "$1" ]
+          pkg_name=$(tar -xzOf "$1" package/package.json | jq -r .name)
+          if [ "$pkg_name" != "opencode-permission-reviewer" ]; then
+            echo "Refusing to release $pkg_name: this workflow only ships opencode-permission-reviewer"
+            exit 1
+          fi
           REVIEWER_TEST_TARBALL="$PWD/$1" bun run test:package
           echo "##[group]Tarball contents"
           tar -tzf artifacts/*.tgz | sort

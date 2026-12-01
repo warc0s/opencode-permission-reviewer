@@ -30,6 +30,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and CLI names from a harness profile instead of hardcoding OpenCode. OpenCode
   paths, the reviewer prompt, and behavior are unchanged; existing
   installations need no change.
+- The repository is now a Bun workspace: the harness-independent engine lives
+  in the private `packages/core` package (bundled into each adapter, never
+  published), the OpenCode plugin in `packages/opencode`, and the Antigravity
+  adapter in `packages/antigravity`. The published `opencode-permission-reviewer`
+  tarball ships the same files and behavior; the only API change is that the
+  `ReviewHost` type taken by the exported `ApprovalReviewerRuntime`
+  constructor gains a required `pluginVersion` field (the adapter package
+  version recorded in audits).
+- Installs from a checkout must register `<checkout>/packages/opencode` as the
+  plugin path instead of the repository root (see `MIGRATION.md`). Antigravity
+  hooks registered from a checkout must be registered again with
+  `bun packages/antigravity/src/cli.ts init`. Installs from npm are not
+  affected.
+- The benchmark's `sourceSha256` provenance hash now covers only
+  `packages/core/src`, so earlier benchmark runs and difficult subsets no longer
+  match the current source snapshot.
 
 ## [2.5.4] - 2026-11-24
 

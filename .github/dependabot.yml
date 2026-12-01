@@ -5,8 +5,15 @@ updates:
   # PRs target `dev` (the integration branch) instead of `main` so Dependabot
   # compares against the up-to-date manifest and does not re-open PRs for
   # versions already integrated.
+  # The repository is a Bun workspace: the root manifest holds the shared
+  # tooling and each package under packages/ declares its own runtime
+  # dependencies, all resolved through the single root bun.lock.
   - package-ecosystem: bun
-    directory: /
+    directories:
+      - /
+      - /packages/core
+      - /packages/opencode
+      - /packages/antigravity
     target-branch: dev
     schedule:
       interval: daily
@@ -17,6 +24,15 @@ updates:
         - "@opencode-ai/*"
         - "@opencode/*"
     groups:
+      # Runtime dependencies declared by more than one workspace package move in
+      # one pull request across every directory, so the packages never diverge
+      # and the shared lockfile is touched once per update. Listed first so it
+      # takes precedence over the catch-all group below.
+      shared-workspace-deps:
+        group-by: dependency-name
+        patterns:
+          - "@typesafe-ai/sdk"
+          - zod
       # Keep the two supported OpenCode host generations independently reviewable.
       opencode-v1:
         patterns:

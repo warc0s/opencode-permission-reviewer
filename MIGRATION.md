@@ -2,7 +2,8 @@
 
 Use one package with separate server adapters. OpenCode V1 calls `server()`;
 V2 calls `setup()`. The pinned contracts and package integrities are recorded
-in `tests/compatibility/host-contracts.json`.
+in `packages/opencode/tests/compatibility/host-contracts.json` of the
+repository.
 
 | Setting                | V1                            | V2                                    |
 | ---------------------- | ----------------------------- | ------------------------------------- |
@@ -17,9 +18,17 @@ in `tests/compatibility/host-contracts.json`.
 
 ## Install and connect
 
-Build the checkout before registering its directory, or install the published
-tarball. No installation lifecycle scripts are required to build the package.
-The directory entrypoints and npm exports both resolve the generated files.
+Build the checkout before registering its `packages/opencode` directory, or
+install the published tarball. No installation lifecycle scripts are required
+to build the package. The directory entrypoints and npm exports both resolve
+the generated files.
+
+**Checkout installs after the workspace layout.** The repository is now a Bun
+workspace, and the plugin package lives in `packages/opencode`, not at the
+repository root. If your `plugin` / `plugins` entry (or `tui.json` / `cli.json`
+entry) points at the root of a checkout, change it to
+`<checkout>/packages/opencode` after `bun install && bun run build`, then
+restart OpenCode. Installs from npm are not affected.
 
 Run `init --host v1` or `init --host v2`, optionally with `--tui`. `--host auto`
 uses the selected `--binary`; absence or contradictory config stops the write.

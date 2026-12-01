@@ -90,7 +90,12 @@ cd opencode-permission-reviewer
 bun install && bun run build
 ```
 
-What ships in `dist/`:
+The repository is a Bun workspace; the OpenCode plugin package lives in
+`packages/opencode/`, and a checkout build writes it to
+`packages/opencode/dist/`. Register `<checkout>/packages/opencode` (not the
+repository root) as the plugin path.
+
+What ships in the package's `dist/` (`packages/opencode/dist/` in a checkout):
 
 - **Server** — `main` / `./server` → `dist/index.js` (bundled).
 - **TUI overlay** — `./tui` → `dist/tui/tui.tsx` (**raw TSX**, not a JS bundle).
@@ -110,14 +115,15 @@ bunx opencode-permission-reviewer init --host auto --npm --tui --yes
 ### Configure OpenCode V1
 
 Register the plugin in your `opencode.json` (project or
-`~/.config/opencode/opencode.json`). Use an absolute path to a checkout, or the
-npm package name after `bun add` / `npm install`:
+`~/.config/opencode/opencode.json`). Use the absolute path to the
+`packages/opencode` directory of a checkout, or the npm package name after
+`bun add` / `npm install`:
 
 ```jsonc
 // opencode.json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["/absolute/path/to/opencode-permission-reviewer"],
+  "plugin": ["/absolute/path/to/opencode-permission-reviewer/packages/opencode"],
   // or: "plugin": ["opencode-permission-reviewer"],
   "permission": {
     "bash": "ask", // at least one ask rule, or the plugin is a no-op
@@ -140,7 +146,7 @@ than repeating them in the two plugin entries. The built-in default is
 // tui.json
 {
   "$schema": "https://opencode.ai/tui.json",
-  "plugin": ["/absolute/path/to/opencode-permission-reviewer"],
+  "plugin": ["/absolute/path/to/opencode-permission-reviewer/packages/opencode"],
 }
 ```
 
@@ -805,26 +811,30 @@ to hooks.
 
 ```bash
 # Register the hook in ~/.gemini/config/hooks.json (preview first)
-bun src/antigravity/cli.ts init --dry-run
-bun src/antigravity/cli.ts init
+bun packages/antigravity/src/cli.ts init --dry-run
+bun packages/antigravity/src/cli.ts init
 
 # Or for one repository, in <repo>/.agents/hooks.json
-bun src/antigravity/cli.ts init --project --directory /path/to/repo
+bun packages/antigravity/src/cli.ts init --project --directory /path/to/repo
 
 # Check registration, config, model, API key and agy
-bun src/antigravity/cli.ts doctor
+bun packages/antigravity/src/cli.ts doctor
 
 # Remove only the reviewer's registration
-bun src/antigravity/cli.ts uninstall
+bun packages/antigravity/src/cli.ts uninstall
 ```
 
 `init` writes a single entry under the `permission-reviewer` key and leaves
 every other hook as it is; it refuses to edit a `hooks.json` that is not a
 JSON object or is a symlink. The registered command runs this checkout with
-the current Bun executable. `--matcher <regex>` replaces the default matcher,
-`--timeout <seconds>` sets the hook timeout (by default it is derived from the
-review budget), and `--command <cmd>` sets the base command agy runs. `doctor`
-accepts `--json`. The CLI also provides `script command`, with the same
+the current Bun executable. It stores the absolute path of the CLI script, so
+a hook registered before the workspace layout (pointing at
+`src/antigravity/cli.ts`) stops working after you update the checkout: run
+`init` again (with the same scope) to rewrite the entry with
+`packages/antigravity/src/cli.ts`, and confirm with `doctor`.
+`--matcher <regex>` replaces the default matcher, `--timeout <seconds>` sets
+the hook timeout (by default it is derived from the review budget), and
+`--command <cmd>` sets the base command agy runs. `doctor` accepts `--json`. The CLI also provides `script command`, with the same
 contract as the OpenCode CLI's
 [verified remote scripts](#evidence-enrichment).
 
@@ -900,9 +910,10 @@ default, with `hostGeneration: "antigravity"`. The project config lives in
 - **No code runs at install time.** The package declares no lifecycle
   scripts, so installing it from npm executes nothing from this repository.
   Installing from a Git URL or a local path executes nothing either, and is
-  not a supported install method: `dist/` is gitignored, so those installs
-  yield a package without bundles. Use the npm registry; building from source
-  is an explicit `bun install && bun run build`.
+  not a supported install method: the repository root is a private workspace
+  rather than the plugin package, and `packages/opencode/dist/` is gitignored,
+  so those installs yield no usable bundles. Use the npm registry; building
+  from source is an explicit `bun install && bun run build`.
 - **The tarball ships no native code.** `@opentui/core` (the host TUI
   pipeline's renderer) declares optional platform-specific native packages
   (for example `@opentui/core-linux-x64` on Linux) that npm resolves into the
@@ -911,8 +922,8 @@ default, with `hostGeneration: "antigravity"`. The project config lives in
   `@msgpackr-extract/*` native accelerators through `effect` and `msgpackr`;
   the consumer install test tracks their platform package names too. The
   published tarball itself contains only JavaScript, raw TSX sources, and documentation;
-  `tests/package-smoke.test.ts` rejects native addons and shared libraries,
-  `prebuilds/` directories, platform packages, and bundled-dependency payloads
+  `packages/opencode/tests/package-smoke.test.ts` rejects native addons and
+  shared libraries, `prebuilds/` directories, platform packages, and bundled-dependency payloads
   in the ship set, and every release publishes a CycloneDX SBOM of the
   published artifact plus npm provenance for it.
 - **The direct runtime dependency set is frozen and tested.** Adding a
@@ -982,7 +993,7 @@ default, with `hostGeneration: "antigravity"`. The project config lives in
   and provide coherent config, data, state, and cache locations. For the
   isolated compatibility matrix, point the host variables at the underlying
   executable instead of a launcher that overrides the harness environment;
-  see [`tests/compatibility`](./tests/compatibility/README.md).
+  see [`packages/opencode/tests/compatibility`](./packages/opencode/tests/compatibility/README.md).
 
 ## Troubleshooting
 
@@ -1011,12 +1022,17 @@ bun run test:stress    # stress suite only
 bun run test:package   # npm pack ship-set smoke (raw TUI + server bundle)
 ```
 
-`bun run build` bundles the server/CLI with tsup, then copies the slim TUI
-source graph into `dist/tui/` as raw TSX (`scripts/copy-tui.ts`). Do not add a
-prebundled TUI entry — it will not render on the host.
+Run these from the repository root; it is a Bun workspace with the engine in
+`packages/core`, the OpenCode plugin in `packages/opencode`, and the
+Antigravity adapter in `packages/antigravity` (see
+[`ARCHITECTURE.md`](./ARCHITECTURE.md)). `bun run build` bundles the
+server/CLI with tsup into `packages/opencode/dist/`, then copies the slim TUI
+source graph into `packages/opencode/dist/tui/` as raw TSX
+(`packages/opencode/scripts/copy-tui.ts`); it also builds the Antigravity CLI.
+Do not add a prebundled TUI entry — it will not render on the host.
 
-The live end-to-end harness in `tests/live-harness.ts` runs against a real
-OpenCode server + model and is **not** part of `bun test`; see
+The live end-to-end harness in `packages/opencode/tests/live-harness.ts` runs
+against a real OpenCode server + model and is **not** part of `bun test`; see
 [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 The [synthetic model benchmark](./benchmarks/permission-reviewer/README.md)

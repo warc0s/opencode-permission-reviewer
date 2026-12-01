@@ -2,8 +2,10 @@
 * @Warc0s
 
 # Safety-critical paths require explicit review attention (no auto-merge).
-/src/decision.ts      @Warc0s
-/src/policy.ts        @Warc0s
-/src/emergency-brake.ts @Warc0s
-/src/policy/          @Warc0s
-/src/opencode/        @Warc0s
+/packages/core/src/decision.ts        @Warc0s
+/packages/core/src/policy.ts          @Warc0s
+/packages/core/src/emergency-brake.ts @Warc0s
+/packages/core/src/policy/            @Warc0s
+/packages/core/src/core/              @Warc0s
+/packages/opencode/src/opencode/      @Warc0s
+/packages/antigravity/src/            @Warc0s

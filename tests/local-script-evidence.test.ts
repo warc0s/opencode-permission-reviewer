@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { enrichLocalScriptEvidence } from "../src/local-script-evidence.ts"
-import { request } from "./helpers.ts"
+import { request } from "./core-helpers.ts"
 
 const temporaryDirectories: string[] = []
 

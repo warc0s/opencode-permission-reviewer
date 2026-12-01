@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { DEFAULT_CONFIG, resolveConfig, splitModel } from "../src/config.ts"
 import { DECISION_SCHEMA, enforceDecision, parseDecision } from "../src/decision.ts"
-import { decision } from "./helpers.ts"
+import { decision } from "./core-helpers.ts"
 
 describe("decision parsing and invariants", () => {
   test("accepts a valid structured decision", () => {

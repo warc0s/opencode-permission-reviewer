@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import { ReviewAttempt } from "../src/core/review-attempt.ts"
 import { ReviewLimiter } from "../src/core/review-limiter.ts"
+import packageInfo from "../package.json"
+import type { ReviewAuditRecord } from "../src/types.ts"
 import { request, runtime } from "./helpers.ts"
 
 test("attempt identity, deadline, and terminal state cannot be resurrected", async () => {
@@ -99,4 +101,13 @@ test("admission failure applies the configured denial before releasing attempt s
     release()
     await harness.runtime.dispose()
   }
+})
+
+test("audit records carry the hosting adapter package version", async () => {
+  const harness = runtime()
+  harness.runtime.handle(request())
+  await harness.runtime.waitForIdle()
+  const audits = (harness.ctx as unknown as { auditRecords: ReviewAuditRecord[] }).auditRecords
+  expect(audits).toHaveLength(1)
+  expect(audits[0]!.pluginVersion).toBe(packageInfo.version)
 })

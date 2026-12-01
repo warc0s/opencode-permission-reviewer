@@ -8,7 +8,7 @@ import {
   enrichSshEvidence,
   shellCommandSegmentsWithDirectory,
 } from "../src/ssh-evidence.ts"
-import { request } from "./helpers.ts"
+import { request } from "./core-helpers.ts"
 
 const temporaryDirectories: string[] = []
 

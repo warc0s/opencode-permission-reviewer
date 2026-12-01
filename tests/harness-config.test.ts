@@ -28,7 +28,7 @@ import { evaluatePolicy } from "../src/policy/policy-engine.ts"
 import { REVIEWER_SYSTEM_PROMPT } from "../src/policy.ts"
 import { reviewerSystemPrompt } from "../src/policy/harness-prompt.ts"
 import type { ReviewEnvelope } from "../src/types.ts"
-import { request } from "./helpers.ts"
+import { request } from "./core-helpers.ts"
 
 let root: string
 let sharedPath: string

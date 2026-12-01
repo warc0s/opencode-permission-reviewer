@@ -46,6 +46,8 @@ export interface ReviewBackendHooks {
 export interface ReviewHost {
   readonly harness: HarnessID
   readonly hostVersion?: string | undefined
+  /** Version of the adapter package that hosts the review, recorded in audits. */
+  readonly pluginVersion: string
   readonly directory: string
   readonly worktree: string
   replyToPermission(reply: PermissionReplyCommand): Promise<HostResponse>

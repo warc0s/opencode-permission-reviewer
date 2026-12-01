@@ -24,7 +24,6 @@ import { assembleEvidence, defaultEvidenceProviders } from "../context/evidence-
 import type { AskDecisionSource } from "../context/ask-decisions.ts"
 import { applyEscalationDisposition } from "../escalation.ts"
 import { formatFailureReason } from "../failure-reason.ts"
-import packageInfo from "../../package.json"
 import { ScriptAnalysisRegistry } from "../verified-ssh-script.ts"
 
 type Logger = (message: string, details?: unknown) => void
@@ -382,7 +381,7 @@ export class ReviewCoordinator {
       generation: this.generation,
       directory: this.host.directory,
       nativeAction: request.permission,
-      pluginVersion: packageInfo.version,
+      pluginVersion: this.host.pluginVersion,
       effectiveConfigHash: createHash("sha256").update(JSON.stringify(this.config)).digest("hex"),
       actionFingerprint: `${this.host.harness}:${actionHash(request)}`,
       application: this.isSuperseded(request)

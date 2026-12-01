@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { emergencyBrakeReason } from "../src/emergency-brake.ts"
 import { analyzeCapability } from "../src/capability/bash-analyzer.ts"
 import { parseCommand } from "../src/capability/command-parser.ts"
-import { request } from "./helpers.ts"
+import { request } from "./core-helpers.ts"
 
 describe("deterministic emergency brake", () => {
   test.each([

@@ -1,3 +1,4 @@
+import packageInfo from "../../../package.json"
 import type { ReviewHost } from "../../core/ports.ts"
 import type { ReviewAuditRecord } from "../../types.ts"
 import type { ReviewUiStatus } from "../../ui-protocol.ts"
@@ -14,6 +15,7 @@ import { createV1ContextReader } from "./context-reader.ts"
 export function createV1ReviewHost(ctx: RuntimeContext): ReviewHost {
   return {
     harness: "v1",
+    pluginVersion: packageInfo.version,
     get hostVersion() {
       return ctx.hostVersion
     },

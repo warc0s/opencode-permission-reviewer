@@ -8,7 +8,7 @@ import type {
   PermissionRequest,
   ReviewEnvelope,
 } from "../src/types.ts"
-import { request } from "./helpers.ts"
+import { request } from "./core-helpers.ts"
 
 function intent(partial: Partial<IntentContext> = {}): IntentContext {
   return {

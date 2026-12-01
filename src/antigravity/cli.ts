@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 /**
  * `antigravity-permission-reviewer`: the permission reviewer for Antigravity
  * CLI (agy).

@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from "../src/config.ts"
 import { buildEvidence, buildTranscript, normalizeMessages } from "../src/context.ts"
 import { buildReviewerPrompt, DEFAULT_TENANT_POLICY } from "../src/policy.ts"
 import { redactSecrets } from "../src/redact.ts"
-import { request } from "./helpers.ts"
+import { request } from "./core-helpers.ts"
 
 // Live-secret-shaped fixtures are built by string concatenation so that no
 // continuous literal in source matches a static secret scanner (see AGENTS.md).

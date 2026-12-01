@@ -29,20 +29,8 @@ export function extractText(response: Record<string, unknown>): string | undefin
   return chunks.join("\n")
 }
 
-export function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  return Promise.race([
-    promise,
-    new Promise<T>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`Reviewer timed out after ${timeoutMs}ms`)),
-        timeoutMs,
-      )
-    }),
-  ]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer)
-  })
-}
+// Host-neutral; re-exported for existing OpenCode-side consumers.
+export { withTimeout } from "../core/timeout.ts"
 
 /**
  * Recognize the error shape OpenCode returns when a permission reply arrives

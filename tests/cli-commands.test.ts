@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 
 const CWD = import.meta.dir + "/.."
@@ -53,6 +53,69 @@ describe("doctor", () => {
       expect(report.version.package).toBeTruthy()
       expect(report.config.model).toBe("openai/gpt-6-luna")
       expect(report.config.enforcementMode).toBe("observe")
+    } finally {
+      rmSync(home, { recursive: true })
+    }
+  }, 15_000)
+
+  test("lists every config layer the loader considers, with status", async () => {
+    const home = mkdtempSync(join(tmpdir(), "reviewer-doc-"))
+    const project = join(home, "repo")
+    try {
+      const shared = join(home, ".config", "permission-reviewer", "config.jsonc")
+      const global = join(home, ".config", "opencode", "permission-reviewer.jsonc")
+      mkdirSync(dirname(shared), { recursive: true })
+      mkdirSync(dirname(global), { recursive: true })
+      mkdirSync(join(project, ".opencode"), { recursive: true })
+      writeFileSync(shared, JSON.stringify({ harnesses: { opencode: { variant: "high" } } }))
+      writeFileSync(global, "{ not valid jsonc }}}")
+      writeFileSync(join(project, ".permission-reviewer.jsonc"), "{}")
+
+      const human = await run(["doctor", "--project", project], { HOME: home })
+      expect(human.exitCode).toBe(0)
+      // Legacy lines keep their format.
+      expect(human.stderr).toContain(`  global:     ${global}  exists=yes  sha256=`)
+      expect(human.stderr).toContain(
+        `  project:    ${join(project, ".opencode", "permission-reviewer.jsonc")}  exists=no  sha256=-`,
+      )
+      expect(human.stderr).toMatch(
+        new RegExp(`shared:\\s+ok  trusted  ${shared}  sha256=[0-9a-f]{16}`),
+      )
+      expect(human.stderr).toContain(`ok  trusted  ${shared}#harnesses.opencode`)
+      expect(human.stderr).toMatch(/global:\s+malformed \(ignored\) {2}trusted/)
+      expect(human.stderr).toMatch(/neutral-project:\s+ok {2}harden-only/)
+      expect(human.stderr).toMatch(/neutral-project-section:\s+absent {2}harden-only/)
+      expect(human.stderr).toMatch(/project:\s+absent {2}harden-only/)
+      expect(human.stderr).toContain(
+        "  degraded:   global config file is malformed and was ignored (automatic approval disabled)",
+      )
+
+      const json = await run(["doctor", "--json", "--project", project], { HOME: home })
+      expect(json.exitCode).toBe(0)
+      const report = JSON.parse(json.stdout)
+      expect(
+        report.config.layers.map((layer: { id: string; status: string }) => [
+          layer.id,
+          layer.status,
+        ]),
+      ).toEqual([
+        ["shared", "ok"],
+        ["shared-section", "ok"],
+        ["global", "malformed"],
+        ["neutral-project", "ok"],
+        ["neutral-project-section", "missing"],
+        ["project", "missing"],
+      ])
+      expect(report.config.global).toMatchObject({ path: global, exists: true })
+      expect(report.config.degraded).toEqual(["global config file is malformed and was ignored"])
+
+      const effective = await run(["config", "print-effective", "--project", project], {
+        HOME: home,
+      })
+      expect(effective.exitCode).toBe(0)
+      const printed = JSON.parse(effective.stdout)
+      expect(printed.sources.layers).toEqual(report.config.layers)
+      expect(printed.config.variant).toBe("high")
     } finally {
       rmSync(home, { recursive: true })
     }

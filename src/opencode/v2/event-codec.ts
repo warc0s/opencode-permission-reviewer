@@ -1,11 +1,11 @@
 import type { OpenCodeEvent } from "@opencode/client"
-import { AskDecisionRegistry, type AskDecisionSource } from "../../context/ask-decisions.ts"
+import { AskDecisionStore, type AskDecisionSource } from "../../context/ask-decisions.ts"
 
 type Created = Extract<OpenCodeEvent, { type: "form.created" }>["data"]["form"]
 
-/** Translate the native form protocol into the existing bounded question registry. */
+/** Translate the native form protocol into the neutral bounded ask-decision store. */
 export class V2AskDecisions implements AskDecisionSource {
-  private readonly registry = new AskDecisionRegistry()
+  private readonly registry = new AskDecisionStore()
   private readonly pending = new Map<string, { form: Created; at: number }>()
 
   observe(event: OpenCodeEvent, directory: string): void {
@@ -20,15 +20,10 @@ export class V2AskDecisions implements AskDecisionSource {
       if (this.pending.size >= 128) this.pending.delete(this.pending.keys().next().value!)
       const bounded: Created = { ...form, fields: [form.fields[0], ...form.fields.slice(1, 32)] }
       this.pending.set(form.id, { form: bounded, at: now })
-      this.registry.observe({
-        type: "question.asked",
-        properties: {
-          id: form.id,
-          sessionID: form.sessionID,
-          questions: bounded.fields.map((field) => ({
-            question: `${form.title}: ${field.title ?? field.key}`,
-          })),
-        },
+      this.registry.asked({
+        requestID: form.id,
+        sessionID: form.sessionID,
+        questions: bounded.fields.map((field) => `${form.title}: ${field.title ?? field.key}`),
       })
       return
     }
@@ -37,7 +32,7 @@ export class V2AskDecisions implements AskDecisionSource {
     if (!pending || pending.form.sessionID !== event.data.sessionID) return
     this.pending.delete(event.data.id)
     if (event.type === "form.cancelled") {
-      this.registry.observe({ type: "question.rejected", properties: { requestID: event.data.id } })
+      this.registry.dismissed({ requestID: event.data.id })
       return
     }
     const answers = pending.form.fields.map((field) => {
@@ -52,10 +47,7 @@ export class V2AskDecisions implements AskDecisionSource {
         return label ?? String(value)
       })
     })
-    this.registry.observe({
-      type: "question.replied",
-      properties: { requestID: event.data.id, answers },
-    })
+    this.registry.answered({ requestID: event.data.id, answers })
   }
 
   recentFor(sessionIDs: string[], limit?: number) {

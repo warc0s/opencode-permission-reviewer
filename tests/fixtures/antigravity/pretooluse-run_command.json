@@ -1,0 +1,20 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/d7476a88-2d05-4fa4-a342-6724f27a20c7",
+  "conversationId": "d7476a88-2d05-4fa4-a342-6724f27a20c7",
+  "cwd": "/workspace/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Run the shell command: echo probe-deny . Then report in one line exactly what happened (output or the error text).",
+  "modelName": "gemini-4-neon-high",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "CommandLine": "echo probe-deny",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "Echo probe-deny test"
+    },
+    "id": "call_17478280484895768699",
+    "name": "run_command"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/d7476a88-2d05-4fa4-a342-6724f27a20c7/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": ["/workspace/project"]
+}

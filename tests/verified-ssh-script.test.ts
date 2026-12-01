@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { MockClient, request } from "./helpers.ts"
 import { assembleEvidence, defaultEvidenceProviders } from "../src/context/evidence-assembler.ts"
 import { buildEvidenceResult } from "../src/context.ts"
+import { createV1ContextReader } from "../src/opencode/v1/context-reader.ts"
 import { DEFAULT_CONFIG } from "../src/config.ts"
 import { evaluateReview } from "../src/core/review-engine.ts"
 import type { ReviewEnvelope } from "../src/types.ts"
@@ -236,7 +237,7 @@ describe("verified SSH script protocol", () => {
     const client = new MockClient()
     const pending = request({ metadata: { command }, patterns: [command] })
     const ctx = {
-      client,
+      client: createV1ContextReader(client),
       directory,
       worktree: directory,
       config: DEFAULT_CONFIG,

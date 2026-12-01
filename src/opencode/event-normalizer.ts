@@ -1,3 +1,4 @@
+import type { ExternalResolution } from "../core/contracts.ts"
 import type { PermissionRequest } from "../types.ts"
 
 /**
@@ -49,4 +50,24 @@ export function extractPermissionRequest(event: unknown): PermissionRequest | un
     always,
     ...(tool === undefined ? {} : { tool }),
   }
+}
+
+/**
+ * Normalize a raw OpenCode V1 `permission.replied` event into the neutral
+ * {@link ExternalResolution} fact the review coordinator consumes.
+ *
+ * Returns `undefined` for anything else, including a reply event without a
+ * string `sessionID` or `requestID` (those never superseded a review).
+ */
+export function extractPermissionReply(event: unknown): ExternalResolution | undefined {
+  if (typeof event !== "object" || event === null) return
+  const record = event as Record<string, unknown>
+  if (record.type !== "permission.replied") return
+  const properties =
+    typeof record.properties === "object" && record.properties !== null
+      ? (record.properties as Record<string, unknown>)
+      : undefined
+  if (!properties || typeof properties.sessionID !== "string") return
+  if (typeof properties.requestID !== "string") return
+  return { requestID: properties.requestID }
 }

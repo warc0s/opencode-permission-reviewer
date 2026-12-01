@@ -25,6 +25,7 @@ const files = [
   ["src/config.ts", "config.ts"],
   ["src/config/loader.ts", "config/loader.ts"],
   ["src/config/jsonc.ts", "config/jsonc.ts"],
+  ["src/core/harness.ts", "core/harness.ts"],
   ["src/ui-protocol.ts", "ui-protocol.ts"],
   ["src/ui-state.ts", "ui-state.ts"],
   ["src/types.ts", "types.ts"],

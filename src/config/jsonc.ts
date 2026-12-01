@@ -5,9 +5,10 @@
  * preserved verbatim — comment markers and trailing-comma patterns inside
  * strings are NOT stripped.
  *
- * Used by the config loader to read `~/.config/opencode/permission-reviewer.jsonc`
- * and `.opencode/permission-reviewer.jsonc`. Returns `{}` on parse failure so
- * a malformed config file degrades to defaults rather than crashing the plugin.
+ * The config loader reads every layer (shared, harness-owned global, neutral
+ * and harness-owned project files; see `src/config/loader.ts`) through the
+ * strict variant below. This lenient one returns `{}` on parse failure, for
+ * callers where a malformed file should degrade to defaults rather than crash.
  */
 export function parseJsonc(text: string): Record<string, unknown> {
   try {

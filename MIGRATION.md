@@ -96,6 +96,29 @@ changed during review. A plugin changing it after this hook returns remains
 outside that guarantee. Losing the server event stream cancels active reviews
 and prevents new approvals until the plugin is reactivated.
 
+## Shared configuration (optional)
+
+Existing V1 and V2 installations need no change: the plugin reads the same
+`~/.config/opencode/permission-reviewer.jsonc` and
+`.opencode/permission-reviewer.jsonc` files with the same precedence and
+trust boundary, and writes audit records to the same path. When none of the
+new files exist, the effective configuration is identical to before.
+
+To share reviewer settings with other harnesses, you can optionally create
+`~/.config/permission-reviewer/config.jsonc`. Its root applies to every
+harness; a `harnesses.opencode` section applies only to OpenCode (both
+generations). The OpenCode global file still sits above it and overrides it
+key by key, except `policyRules`, which are combined. To move settings, copy
+them into the shared file (root or `harnesses.opencode`), then remove them
+from the OpenCode global file once `explain` shows the same effective config.
+`doctor` lists every config layer it considered, in precedence order, with
+its status.
+A malformed shared file disables automatic approval until it is fixed, just
+like a malformed global file. A repository may also add a neutral
+`.permission-reviewer.jsonc`; it can only harden, like
+`.opencode/permission-reviewer.jsonc`. See
+[Shared configuration across harnesses](./README.md#shared-configuration-across-harnesses).
+
 ## Diagnostics and rollback
 
 `doctor` reports local configuration explicitly as `local-only`. For V2 live

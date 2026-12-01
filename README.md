@@ -43,6 +43,22 @@ the host and configuration.
 
 ---
 
+## Supported harnesses
+
+The review engine is shared; each coding-agent harness gets a thin adapter.
+This package is the OpenCode plugin. Antigravity CLI support lives in the same
+repository and is **still in development**: it is not published to npm yet.
+
+| Harness                                       | Integration                                                                | Status                                     | Limitations                                                                                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode V1 (`>=1.18.29 <2`)                  | Plugin: `permission.asked` event, reply `once` / `reject`                  | Published (`opencode-permission-reviewer`) | None beyond those documented below                                                                                                                |
+| OpenCode V2 (`>=2.0.3 <3`)                    | Plugin: `permission.evaluate` hook, returns `allow` / `deny` / `ask`       | Published (`opencode-permission-reviewer`) | None beyond those documented below                                                                                                                |
+| Antigravity CLI (`agy`, verified with 1.5.21) | `PreToolUse` command hook in `hooks.json`; one short process per tool call | In development on this branch, unpublished | System One reviewer models only; no reasoning escalation reviewer, no TUI, no state between calls. See [Antigravity](#antigravity-in-development) |
+
+All harnesses can share one trusted configuration file; see
+[Shared configuration across harnesses](#shared-configuration-across-harnesses).
+For the internal layout, see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+
 ## Quickstart
 
 ### Requirements
@@ -405,6 +421,11 @@ configuration may move them in either direction. Project and inline
 values of the wrong type (including `null`) are ignored, never normalized
 back to defaults.
 
+Two optional files can also join these layers: a trusted config shared by
+every harness and a harness-neutral project file. Without them nothing
+changes; see
+[Shared configuration across harnesses](#shared-configuration-across-harnesses).
+
 A config file that exists but cannot be honored fails CLOSED on the trusted
 side: a malformed or unreadable **global** config, or trusted `policyRules`
 dropped by validation, marks the run _degraded_ — reviews still run, but
@@ -637,6 +658,195 @@ The **only** deterministic SSH preflight rejection is an executable stdin file
 that still does not exist after a 100 ms recheck — the primary agent gets an
 actionable instruction to create it and retry. Every other SSH case (sensitive,
 binary, blocked, or truncated evidence) remains a reviewer decision.
+
+## Shared configuration across harnesses
+
+Each harness keeps its own config files, and existing OpenCode files keep
+working unchanged. Two optional files let one configuration serve several
+harnesses:
+
+- **Shared config** `~/.config/permission-reviewer/config.jsonc` (trusted):
+  read by every harness. Its root holds settings for all of them; an optional
+  `harnesses.<family>` section (`opencode` or `antigravity`) holds overrides
+  for one harness and accepts the same keys as the root. Both OpenCode
+  generations read the `opencode` section.
+- **Neutral project config** `<project>/.permission-reviewer.jsonc`
+  (untrusted): a repository file every harness reads, with the same optional
+  `harnesses` sections. Like any project file, it can only harden.
+
+Layers, from lowest to highest precedence:
+
+| #   | Layer                                        | OpenCode path                                   | Antigravity path                              | Trust                       |
+| --- | -------------------------------------------- | ----------------------------------------------- | --------------------------------------------- | --------------------------- |
+| 1   | Built-in defaults                            | -                                               | -                                             | -                           |
+| 2   | Shared config, root                          | `~/.config/permission-reviewer/config.jsonc`    | same file                                     | Trusted                     |
+| 3   | Shared config, `harnesses.<family>`          | same file, `harnesses.opencode`                 | same file, `harnesses.antigravity`            | Trusted                     |
+| 4   | Harness global config                        | `~/.config/opencode/permission-reviewer.jsonc`  | `~/.gemini/config/permission-reviewer.jsonc`  | Trusted                     |
+| 5   | Inline plugin options                        | `options` of the plugin entry                   | none                                          | Can only harden (see above) |
+| 6   | Neutral project config, root                 | `<project>/.permission-reviewer.jsonc`          | same file                                     | Untrusted: can only harden  |
+| 7   | Neutral project config, `harnesses.<family>` | same file, `harnesses.opencode`                 | same file, `harnesses.antigravity`            | Untrusted: can only harden  |
+| 8   | Harness project config                       | `<project>/.opencode/permission-reviewer.jsonc` | `<project>/.agents/permission-reviewer.jsonc` | Untrusted: can only harden  |
+
+Rules:
+
+- Trusted layers (2-4) replace each other key by key, so a harness global file
+  overrides the shared file for the keys it sets. `policyRules` are the
+  exception: the rules of the shared root and of its harness section are
+  concatenated, in that order, ahead of the harness-owned rules (those of the
+  harness global file, or of trusted inline options when they set
+  `policyRules`). A rule written once for every harness therefore never
+  disappears because a harness file declares its own rules. Order does not
+  weaken anything: matches resolve most-restrictively (deny > manual > review
+  > allow).
+- Project layers (6-8) cross the same trust boundary as the existing project
+  file: they can only tighten security-sensitive fields, cannot set the
+  reviewer model, policy text, audit path, or resource knobs, and their
+  `policyRules` are added to the trusted ones (project `allow` rules are still
+  rejected). Each project layer is clamped against everything below it, so a
+  later project file cannot undo the hardening of an earlier one.
+- `harnesses` is read only from the shared and neutral project files. In a
+  harness-owned file it is ignored with a warning. Sections do not nest, and
+  the section of another harness is ignored, even when it is invalid.
+- Fail-closed degradation extends to the shared file: if it is malformed or
+  unreadable, contains invalid trusted values, or has a `harnesses` container
+  or own section that is not an object, the run is degraded and automatic
+  approval stays off until it is fixed. A malformed neutral project file is
+  reported and ignored, like the existing project file.
+
+`opencode-permission-reviewer doctor` lists the layers it considered, lowest
+precedence first, with the status of each file.
+
+Example shared config, using the default OpenCode reviewer and a System One
+model for Antigravity:
+
+```jsonc
+// ~/.config/permission-reviewer/config.jsonc
+{
+  // Applies to every harness.
+  "enforcementMode": "enforce",
+  "timeoutMs": 120000,
+  "policyRules": [
+    {
+      "id": "manual-remote",
+      "source": "global",
+      "when": { "remoteEnabled": true },
+      "effect": "manual",
+      "reason": "Remote access needs a human.",
+    },
+  ],
+  "harnesses": {
+    "opencode": { "model": "openai/gpt-6-luna", "variant": "medium" },
+    // Antigravity hooks can only use System One models.
+    "antigravity": { "model": "typesafe-ai/jev-1.14.0" },
+  },
+}
+```
+
+## Antigravity (in development)
+
+> [!IMPORTANT]
+> Antigravity CLI support is developed on this branch and is **not published
+> to npm**. There is no `antigravity-permission-reviewer` package to install
+> yet; run it from a checkout as shown below.
+
+### How it works
+
+The reviewer registers as an agy `PreToolUse` command hook. agy starts one
+short-lived process per matching tool call, sends the call as JSON on stdin,
+and reads one JSON decision from stdout. The same engine as on OpenCode then
+runs: emergency brake, declarative policy, evidence enrichment, reviewer
+model, and the deterministic approval invariants. Tool calls are translated
+into the same permission shapes (`run_command` → `bash`, `write_file` /
+`edit_file` → `edit`, `invoke_subagent` → `task`, MCP calls → `mcp_*`, …);
+unknown tools are reviewed, never passed through.
+
+The hook fires for every tool the matcher selects, not only for calls that
+would ask for permission. The default matcher therefore covers only risky
+tools: shell commands, file writes and edits, MCP tools and resources,
+subagents, web search, URL reads, and browser tools. Read-only file tools are
+left to agy.
+
+User intent comes from agy's JSONL conversation transcript (the
+`<USER_REQUEST>` body of explicit user inputs). When the transcript has no
+user input, the hook's `lastUserInput` field is the fallback. The transcript
+is only read inside that conversation's own data directory.
+
+### Decision mapping
+
+| Review result       | agy decision   | Effect                                                                              |
+| ------------------- | -------------- | ----------------------------------------------------------------------------------- |
+| Approve             | `auto_approve` | Approves where agy would ask; explicit user rules in agy still apply                |
+| Deny                | `deny`         | Blocks the call; the reason reaches the agent                                       |
+| Escalate to a human | `force_ask`    | agy always asks the user (with `escalationMode: "deny"`, escalations become `deny`) |
+
+No internal failure becomes an approval: invalid input, a configuration that
+cannot be loaded or is degraded, a missing API key, a reviewer error, and the
+review deadline all take the failure-safe route (`force_ask` or `deny` according to
+`escalationMode`). The hook answers `deny` on its own before agy's timeout,
+and if it crashes or exceeds the timeout anyway, agy blocks the call.
+
+Escalations use `force_ask` rather than `ask` on purpose: agy answers `ask`
+from its own policy, so a call that policy already permits would run without
+a prompt even though the reviewer declined to approve it.
+
+In headless mode (`agy -p`) there is no one to answer `force_ask`, so an
+escalation is effectively a denial there.
+
+### Setup from source
+
+Requires a checkout with dependencies installed (`bun install`), agy, and a
+System One reviewer model with its API key (see
+[Jev System One reviewer](#jev-system-one-reviewer) for the models and
+variables). The built-in default `openai/gpt-6-luna` cannot run in a hook, so
+set `model` in the `harnesses.antigravity` section of the shared config (as in
+the example above) or in `~/.gemini/config/permission-reviewer.jsonc`. Export
+the key in the environment agy is started from: agy passes its own environment
+to hooks.
+
+```bash
+# Register the hook in ~/.gemini/config/hooks.json (preview first)
+bun src/antigravity/cli.ts init --dry-run
+bun src/antigravity/cli.ts init
+
+# Or for one repository, in <repo>/.agents/hooks.json
+bun src/antigravity/cli.ts init --project --directory /path/to/repo
+
+# Check registration, config, model, API key and agy
+bun src/antigravity/cli.ts doctor
+
+# Remove only the reviewer's registration
+bun src/antigravity/cli.ts uninstall
+```
+
+`init` writes a single entry under the `permission-reviewer` key and leaves
+every other hook as it is; it refuses to edit a `hooks.json` that is not a
+JSON object or is a symlink. The registered command runs this checkout with
+the current Bun executable. `--matcher <regex>` replaces the default matcher,
+`--timeout <seconds>` sets the hook timeout (by default it is derived from the
+review budget), and `--command <cmd>` sets the base command agy runs. `doctor`
+accepts `--json`. The CLI also provides `script command`, with the same
+contract as the OpenCode CLI's
+[verified remote scripts](#evidence-enrichment).
+
+Audit records go to `~/.local/share/permission-reviewer/audit.jsonl` by
+default, with `hostGeneration: "antigravity"`. The project config lives in
+`<project>/.agents/permission-reviewer.jsonc`.
+
+### Limitations
+
+- **System One models only.** A hook has no host session to run a chat
+  reviewer in, so only System One models, called directly on the provider API,
+  can review. Any other model sends every reviewed call to the failure-safe
+  route.
+- **No reasoning escalation reviewer.** `escalationReviewer` is ignored; a
+  System One escalation goes straight to the human (or is denied).
+- **No TUI.** agy shows its own prompt for escalations.
+- **No state between calls.** Each tool call is a separate process, so the
+  approved-script reuse and the answers to agent ask dialogs of the OpenCode
+  plugin are not available. The emergency brake and declarative policy apply
+  to every call.
+- **No session lineage.** agy does not expose a session tree to hooks, so each
+  conversation is reviewed as a top-level session without delegation evidence.
 
 ## Safety properties
 

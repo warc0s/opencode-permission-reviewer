@@ -9,6 +9,7 @@ import { formatFailureReason } from "../../failure-reason.ts"
 import { assembleEvidence, defaultEvidenceProviders } from "../../context/evidence-assembler.ts"
 import { ReviewAttempt } from "../../core/review-attempt.ts"
 import { evaluateReview } from "../../core/review-engine.ts"
+import { OPENCODE_V2 } from "../../core/harness.ts"
 import { createUiStatus, type ReviewUiStatus } from "../../ui-protocol.ts"
 import { ReviewerRpc } from "../../ui/rpc.ts"
 import type { ReviewEnvelope, ReviewExecutionResult } from "../../types.ts"
@@ -48,7 +49,7 @@ export async function setupWithServices(
       `Unsupported OpenCode V2 host ${ctx.app.version}; supported range is ${SUPPORTED_V2_RANGE}`,
     )
   const directory = ctx.location.directory
-  const config = services.loadConfig(ctx.options, directory, "unknown")
+  const config = services.loadConfig(ctx.options, directory, "unknown", OPENCODE_V2)
   const systemOneReviewer = isSystemOneReviewerModel(config.model)
   const generation = randomUUID()
   const identity = randomUUID()
@@ -253,6 +254,7 @@ export async function setupWithServices(
         connectionState = "verified"
         result = await attempt.wait(
           evaluateReview(request, config, {
+            harness: OPENCODE_V2,
             active: () => !disposed && attempt.active(generation),
             auxiliarySession: (id) => backend.owns(id),
             collect: async () => {

@@ -12,13 +12,13 @@ import { DECISION_SCHEMA_VERSION } from "../decision.ts"
 import { REVIEWER_PROMPT_VERSION } from "../policy.ts"
 import { isSystemOneReviewerModel, reviewBudgetMs } from "../config.ts"
 import { evaluateReview } from "./review-engine.ts"
+import { harnessProfile } from "./harness.ts"
 import { ReviewAttempt } from "./review-attempt.ts"
 import { ReviewLimiter } from "./review-limiter.ts"
-import { createV1ContextReader } from "../opencode/v1/context-reader.ts"
-import { createV1ReviewerBackend, type V1ReviewBackend } from "../opencode/v1/backend-factory.ts"
 import { createUiStatus, type ReviewUiStatus } from "../ui-protocol.ts"
-import type { RuntimeContext } from "../opencode/types.ts"
-import { isAlreadyResolvedError, withTimeout } from "../opencode/transport.ts"
+import type { ReviewBackend, ReviewHost } from "./ports.ts"
+import type { ExternalResolution } from "./contracts.ts"
+import { withTimeout } from "./timeout.ts"
 import type { EvidenceProvider } from "../evidence/provider.ts"
 import { assembleEvidence, defaultEvidenceProviders } from "../context/evidence-assembler.ts"
 import type { AskDecisionSource } from "../context/ask-decisions.ts"
@@ -54,13 +54,13 @@ export class ReviewCoordinator {
   private stopped = false
   private readonly limiter = new ReviewLimiter()
   private readonly pending = new Map<string, Promise<unknown>>()
-  private readonly backend: V1ReviewBackend
+  private readonly backend: ReviewBackend
   /**
    * Request IDs that a human (or any other reply source) resolved while the
    * automatic review was still in flight. The in-flight review must then give
-   * up silently: no `emit`, no `reply`. OpenCode resolves a request on a
-   * first-writer basis, so a late programmatic reply returns 404
-   * PermissionNotFoundError — we treat that the same way.
+   * up silently: no `emit`, no `reply`. Hosts resolve a request on a
+   * first-writer basis; a late programmatic reply that the host reports as
+   * already resolved is treated the same way.
    */
   private readonly resolvedManually = new Set<string>()
   private readonly log: Logger
@@ -74,16 +74,17 @@ export class ReviewCoordinator {
   private readonly metadataCallTimeoutMs: number
 
   constructor(
-    private readonly ctx: RuntimeContext,
+    private readonly host: ReviewHost,
     private readonly config: ReviewerConfig,
     logger?: Logger,
     providers?: EvidenceProvider[],
     askDecisions?: AskDecisionSource,
   ) {
     this.log = logger ?? (() => {})
-    this.backend = createV1ReviewerBackend(ctx, config, this.log, (envelope, ms) =>
-      this.recordReviewerMs(envelope, ms),
-    )
+    this.backend = host.createReviewBackend(config, {
+      log: this.log,
+      recordReviewerMs: (envelope, ms) => this.recordReviewerMs(envelope, ms),
+    })
     this.providers = providers ?? defaultEvidenceProviders()
     this.askDecisions = askDecisions
     this.metadataCallTimeoutMs = Math.min(this.config.timeoutMs, 10_000)
@@ -194,7 +195,7 @@ export class ReviewCoordinator {
     if (this.isSuperseded(request)) return this.supersedeResult()
     const accepted = await this.safeReply(request, "reject", reason)
     if (!accepted) return this.supersedeResult()
-    // Publish the terminal phase only after OpenCode accepted the reply: the
+    // Publish the terminal phase only after the host accepted the reply: the
     // UI must not claim a denial that the server never recorded.
     await this.emit(
       request,
@@ -220,7 +221,7 @@ export class ReviewCoordinator {
     if (result.kind === "allow") {
       const accepted = await this.safeReply(request, "once")
       if (!accepted) return this.supersedeResult()
-      // Publish the terminal phase only after OpenCode accepted the reply: the
+      // Publish the terminal phase only after the host accepted the reply: the
       // UI must not claim an approval that the server never recorded.
       await this.emit(
         request,
@@ -265,6 +266,7 @@ export class ReviewCoordinator {
     const attempt = this.attempts.get(request.id)!
     await this.emit(request, "reviewing")
     const result = await evaluateReview(request, this.config, {
+      harness: harnessProfile(this.host.harness),
       collect: (pending) => this.collectEnvelope(pending),
       review: (envelope) => this.runReviewer(envelope),
       active: () => attempt.active() && !this.isSuperseded(request),
@@ -285,23 +287,21 @@ export class ReviewCoordinator {
     return applied
   }
 
-  handlePermissionReply(event: unknown): void {
-    if (typeof event !== "object" || event === null) return
-    const record = event as Record<string, unknown>
-    if (record.type !== "permission.replied") return
-    const properties =
-      typeof record.properties === "object" && record.properties !== null
-        ? (record.properties as Record<string, unknown>)
-        : undefined
-    if (!properties || typeof properties.sessionID !== "string") return
-
+  /**
+   * A host reported a terminal answer for `resolution.requestID`. Harness
+   * adapters parse their own event shapes (OpenCode V1: `permission.replied`,
+   * see ../opencode/event-normalizer.ts) and pass only the normalized fact.
+   */
+  notifyResolvedExternally(resolution: ExternalResolution): void {
+    const requestID = resolution.requestID
+    if (typeof requestID !== "string") return
     // While our reply is in transport, its event can precede its acknowledgement.
     // Only the transport can distinguish our accepted reply from a competing
     // human reply. Before that phase, a terminal event supersedes the review.
-    if (typeof properties.requestID === "string" && this.pending.has(properties.requestID)) {
-      const attempt = this.attempts.get(properties.requestID)
+    if (this.pending.has(requestID)) {
+      const attempt = this.attempts.get(requestID)
       if (attempt?.application === "unknown" || attempt?.application === "reply-accepted") return
-      this.resolvedManually.add(properties.requestID)
+      this.resolvedManually.add(requestID)
       attempt?.close("cancelled")
     }
   }
@@ -319,9 +319,9 @@ export class ReviewCoordinator {
 
   private async collectEnvelope(request: PermissionRequest): Promise<ReviewEnvelope> {
     const envelope = await assembleEvidence(request, this.providers, {
-      client: createV1ContextReader(this.ctx.client, this.attempts.get(request.id)?.signal),
-      directory: this.ctx.directory,
-      worktree: this.ctx.worktree,
+      client: this.host.contextReader(this.attempts.get(request.id)?.signal),
+      directory: this.host.directory,
+      worktree: this.host.worktree,
       config: this.config,
       scriptRegistry: this.scriptRegistry,
       ...(this.askDecisions === undefined ? {} : { askDecisions: this.askDecisions }),
@@ -353,7 +353,8 @@ export class ReviewCoordinator {
     result: ReviewExecutionResult,
     startedAt: number,
   ): Promise<void> {
-    if (!this.ctx.writeAudit) return
+    const writeAudit = this.host.writeAudit
+    if (!writeAudit) return
     const decision = result.decision
     const ssh = this.attempts.get(request.id)?.evidence.sshAudit
     const actor = this.attempts.get(request.id)?.evidence.actor
@@ -376,14 +377,14 @@ export class ReviewCoordinator {
       schemaVersion: 3,
       reviewID: this.attempts.get(request.id)!.id,
       hostRequestID: request.id,
-      hostGeneration: "v1",
-      hostVersion: this.ctx.hostVersion ?? "unknown",
+      hostGeneration: this.host.harness,
+      hostVersion: this.host.hostVersion ?? "unknown",
       generation: this.generation,
-      directory: this.ctx.directory,
+      directory: this.host.directory,
       nativeAction: request.permission,
       pluginVersion: packageInfo.version,
       effectiveConfigHash: createHash("sha256").update(JSON.stringify(this.config)).digest("hex"),
-      actionFingerprint: "v1:" + actionHash(request),
+      actionFingerprint: `${this.host.harness}:${actionHash(request)}`,
       application: this.isSuperseded(request)
         ? "superseded"
         : (this.attempts.get(request.id)?.application ?? "unknown"),
@@ -496,7 +497,7 @@ export class ReviewCoordinator {
               .map((d) => ({ at: d.at, question: d.question, answer: d.answer })),
           }),
     }
-    await this.ctx.writeAudit(record).catch((error) => {
+    await writeAudit(record).catch((error) => {
       this.log("failed to write review audit", {
         requestID: request.id,
         error: error instanceof Error ? error.message : String(error),
@@ -536,13 +537,11 @@ export class ReviewCoordinator {
     if (!attempt?.active()) return false
     attempt.application = "unknown"
     const response = await withTimeout(
-      this.ctx.permissionReply({
-        path: { requestID: request.id },
-        body: {
-          reply,
-          ...(message === undefined ? {} : { message: `[Automatic permission review] ${message}` }),
-        },
-        query: { directory: this.ctx.directory },
+      this.host.replyToPermission({
+        requestID: request.id,
+        reply,
+        ...(message === undefined ? {} : { message: `[Automatic permission review] ${message}` }),
+        directory: this.host.directory,
       }),
       this.metadataCallTimeoutMs,
     )
@@ -550,7 +549,7 @@ export class ReviewCoordinator {
     const currentTimings = this.attempts.get(request.id)?.evidence.timings ?? {}
     this.remember(request.id, { timings: { ...currentTimings, replyMs } })
     if (response.error !== undefined) {
-      if (isAlreadyResolvedError(response.error)) {
+      if (this.host.isAlreadyResolved(response.error)) {
         attempt.application = "superseded"
         this.resolvedManually.add(request.id)
         this.log("review reply rejected because the request was already resolved", {
@@ -573,7 +572,8 @@ export class ReviewCoordinator {
     escalationDisposition?: ReviewExecutionResult["escalationDisposition"],
     reviewerModel?: string,
   ): Promise<void> {
-    if (!this.ctx.publishUiStatus) return
+    const publishUiStatus = this.host.publishUiStatus
+    if (!publishUiStatus) return
     const actor = this.attempts.get(request.id)?.evidence.actor
     const status = createUiStatus(request, phase, {
       model: reviewerModel ?? this.config.model,
@@ -594,7 +594,7 @@ export class ReviewCoordinator {
     // and a hung publish must not stall the review pipeline either.
     try {
       const response = await withTimeout(
-        this.ctx.publishUiStatus(status),
+        publishUiStatus(status),
         Math.min(this.metadataCallTimeoutMs, 5_000),
       )
       // Both publish paths resolve with `{ data, error }`; a failure arrives as

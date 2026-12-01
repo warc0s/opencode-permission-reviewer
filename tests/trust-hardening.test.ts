@@ -33,10 +33,20 @@ import {
 } from "../src/git-evidence.ts"
 import { buildEvidence, buildTranscript } from "../src/context.ts"
 import { createAuditWriter, readAuditSummary } from "../src/audit.ts"
-import { resolveActorContext } from "../src/context/actor-resolver.ts"
+import { resolveActorContext as resolveWithReader } from "../src/context/actor-resolver.ts"
 import type { MessageWithParts, PermissionRequest } from "../src/types.ts"
 import type { OpenCodeClientLike, ClientResponse } from "../src/opencode/types.ts"
+import { createV1ContextReader } from "../src/opencode/v1/context-reader.ts"
 import { decision, MockClient, request, runtime } from "./helpers.ts"
+
+// The resolver reads through a host-neutral ContextReader; these fixtures are V1 clients.
+type ResolverArgs = Parameters<typeof resolveWithReader>
+const resolveActorContext = (
+  request: ResolverArgs[0],
+  messages: ResolverArgs[1],
+  client: OpenCodeClientLike,
+  ...rest: ResolverArgs extends [unknown, unknown, unknown, ...infer Rest] ? Rest : never
+) => resolveWithReader(request, messages, createV1ContextReader(client), ...rest)
 
 const execFileAsync = promisify(execFile)
 

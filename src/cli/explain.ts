@@ -13,12 +13,16 @@
  * runs `explain` against stdin/`--event`, matching the original behavior.
  */
 import { parseArgs } from "node:util"
-import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, open } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { resolveConfig } from "../config.ts"
-import { loadResolvedConfig, globalConfigPath, projectConfigPath } from "../config/loader.ts"
+import {
+  describeConfigLayers,
+  loadResolvedConfig,
+  type ConfigLayerDescription,
+} from "../config/loader.ts"
+import { OPENCODE_V1 } from "../core/harness.ts"
 import { parseCommand } from "../capability/command-parser.ts"
 import { analyzeCapability } from "../capability/bash-analyzer.ts"
 import {
@@ -289,6 +293,8 @@ async function runDoctor(argv: string[]): Promise<number> {
     config: {
       global: sources.global,
       project: sources.project,
+      layers: sources.layers,
+      ...(config.configDegraded === undefined ? {} : { degraded: config.configDegraded }),
       model: config.model,
       enforcementMode: config.enforcementMode,
       repositoryTrust: config.repositoryTrust,
@@ -315,6 +321,11 @@ async function runDoctor(argv: string[]): Promise<number> {
   console.error(`config`)
   console.error(`  global:     ${fmtSource(sources.global)}`)
   console.error(`  project:    ${fmtSource(sources.project)}`)
+  console.error(`  layers (lowest to highest precedence; inline plugin options sit after global):`)
+  for (const layer of sources.layers) console.error(fmtLayer(layer))
+  for (const reason of config.configDegraded ?? []) {
+    console.error(`  degraded:   ${reason} (automatic approval disabled)`)
+  }
   console.error(`  model:      ${report.config.model}`)
   // The mode gates declarative rules only; the reviewer still auto-allows or denies.
   const modeNote =
@@ -461,24 +472,49 @@ interface SourceInfo {
   sha256: string | null
 }
 
-function inspectConfigSources(directory: string): { global: SourceInfo; project: SourceInfo } {
-  return {
-    global: inspectFile(globalConfigPath()),
-    project: inspectFile(projectConfigPath(directory)),
-  }
+interface ConfigSources {
+  global: SourceInfo
+  project: SourceInfo
+  /** Every layer the loader considers, lowest precedence first. */
+  layers: ConfigLayerDescription[]
 }
 
-function inspectFile(path: string): SourceInfo {
-  try {
-    const content = readFileSync(path, "utf8")
-    return { path, exists: true, sha256: sha256hex(content).slice(0, 16) }
-  } catch {
-    return { path, exists: false, sha256: null }
+/** The loader is the single source of truth for which files make up the
+ *  config and in what order; the legacy global/project entries are views of
+ *  its harness-owned layers. */
+function inspectConfigSources(directory: string): ConfigSources {
+  const layers = describeConfigLayers(directory, OPENCODE_V1)
+  const legacy = (id: "global" | "project"): SourceInfo => {
+    const layer = layers.find((entry) => entry.id === id)!
+    return { path: layer.path, exists: layer.status !== "missing", sha256: layer.sha256 }
   }
+  return { global: legacy("global"), project: legacy("project"), layers }
 }
 
 function fmtSource(s: SourceInfo): string {
   return `${s.path}  exists=${s.exists ? "yes" : "no"}  sha256=${s.sha256 ?? "-"}`
+}
+
+// A function, not a module-level table: the CLI dispatcher runs at the top of
+// this module (top-level await), before later `const`s are initialized.
+function layerStatusText(status: ConfigLayerDescription["status"]): string {
+  switch (status) {
+    case "missing":
+      return "absent"
+    case "ok":
+      return "ok"
+    case "malformed":
+      return "malformed (ignored)"
+    case "read-error":
+      return "unreadable (ignored)"
+  }
+}
+
+function fmtLayer(layer: ConfigLayerDescription): string {
+  const name = `${layer.id}:`.padEnd(26)
+  const trust = layer.trusted ? "trusted" : "harden-only"
+  const detail = layer.detail === undefined ? "" : `\n      ${layer.detail}`
+  return `    ${name}${layerStatusText(layer.status)}  ${trust}  ${layer.path}  sha256=${layer.sha256 ?? "-"}${detail}`
 }
 
 function fmtCounts(map: Record<string, number>): string {
@@ -501,10 +537,6 @@ async function checkWritable(path: string): Promise<{ ok: boolean; error?: strin
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
-}
-
-function sha256hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex")
 }
 
 /** Defensive redaction: no ReviewerConfig field is sensitive today, but this

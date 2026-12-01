@@ -1,3 +1,5 @@
+import type { HarnessID } from "./core/contracts.ts"
+
 export type RiskLevel = "low" | "medium" | "high" | "critical"
 export type UserAuthorization = "high" | "medium" | "low" | "unknown"
 export type ReviewOutcome = "allow" | "deny" | "escalate"
@@ -251,7 +253,7 @@ export interface ReviewAuditRecord {
   schemaVersion?: number
   reviewID?: string
   hostRequestID?: string
-  hostGeneration?: "v1" | "v2"
+  hostGeneration?: HarnessID
   hostVersion?: string
   generation?: string
   nativeAction?: string

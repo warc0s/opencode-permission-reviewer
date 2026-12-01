@@ -12,8 +12,11 @@ import { homedir } from "node:os"
 import { dirname, resolve } from "node:path"
 import type { ReviewAuditRecord, ReviewerConfig } from "./types.ts"
 import { redactSecrets } from "./redact.ts"
+import { OPENCODE_V1 } from "./core/harness.ts"
 
-export const DEFAULT_AUDIT_PATH = "~/.local/share/opencode/permission-reviewer-audit.jsonl"
+/** OpenCode's default audit log; other harnesses pass their profile's
+ *  `defaultAuditPath` to the writer and resolver below. */
+export const DEFAULT_AUDIT_PATH = OPENCODE_V1.defaultAuditPath
 
 const O_RDONLY = typeof fsConstants.O_RDONLY === "number" ? fsConstants.O_RDONLY : 0
 const O_WRONLY = typeof fsConstants.O_WRONLY === "number" ? fsConstants.O_WRONLY : 0
@@ -28,9 +31,13 @@ export function expandHome(path: string): string {
   return resolve(path)
 }
 
-/** Resolve the audit path the way the writer does. */
-export function resolveAuditPath(config: ReviewerConfig): string {
-  return expandHome(config.auditPath ?? DEFAULT_AUDIT_PATH)
+/** Resolve the audit path the way the writer does. `defaultPath` is the
+ *  harness profile's `defaultAuditPath` (OpenCode's when omitted). */
+export function resolveAuditPath(
+  config: ReviewerConfig,
+  defaultPath: string = DEFAULT_AUDIT_PATH,
+): string {
+  return expandHome(config.auditPath ?? defaultPath)
 }
 
 /** The required identity/decision fields every audit record must carry. Used
@@ -195,7 +202,9 @@ export function readAuditSummary(path: string): AuditSummary {
     bump(summary.bySchemaVersion, String(record.schemaVersion ?? 1))
     bump(
       summary.byHostGeneration,
-      record.hostGeneration === "v1" || record.hostGeneration === "v2"
+      record.hostGeneration === "v1" ||
+        record.hostGeneration === "v2" ||
+        record.hostGeneration === "antigravity"
         ? record.hostGeneration
         : "legacy-unspecified",
     )
@@ -255,12 +264,15 @@ function boundedReason(reason: string): string {
   return normalized.length <= 2_000 ? normalized : `${normalized.slice(0, 2_000)}…`
 }
 
+/** `defaultPath` is the harness profile's `defaultAuditPath`, used when the
+ *  trusted config sets no `auditPath` (OpenCode's when omitted). */
 export function createAuditWriter(
   config: ReviewerConfig,
   logger?: (message: string, details?: unknown) => void,
+  defaultPath: string = DEFAULT_AUDIT_PATH,
 ): ((record: ReviewAuditRecord) => Promise<void>) | undefined {
   if (!config.audit) return
-  const path = expandHome(config.auditPath ?? DEFAULT_AUDIT_PATH)
+  const path = resolveAuditPath(config, defaultPath)
   let ready: Promise<void> | undefined
   return async (record) => {
     try {

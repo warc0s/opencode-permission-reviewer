@@ -1,15 +1,11 @@
-import type { ReviewAttempt } from "../../core/review-attempt.ts"
+import type { ReviewBackend } from "../../core/ports.ts"
 import { isSystemOneReviewerModel } from "../../config.ts"
 import { SystemOneReviewerBackend } from "../../system-one/backend.ts"
-import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
+import type { ReviewEnvelope, ReviewerConfig } from "../../types.ts"
 import type { RuntimeContext } from "../types.ts"
 import { V1ReviewerBackend } from "./reviewer-backend.ts"
 
-export interface V1ReviewBackend {
-  owns(sessionID: string): boolean
-  review(envelope: ReviewEnvelope, attempt: ReviewAttempt): Promise<ReviewExecutionResult>
-  waitForIdle(): Promise<void>
-}
+export type V1ReviewBackend = ReviewBackend
 
 function escalationConfig(config: ReviewerConfig): ReviewerConfig | undefined {
   const escalation = config.escalationReviewer

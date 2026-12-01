@@ -3,7 +3,9 @@ import type { ReviewAttempt } from "../core/review-attempt.ts"
 import { buildEvidenceResult } from "../context.ts"
 import { applyEscalationDisposition } from "../escalation.ts"
 import { formatFailureReason } from "../failure-reason.ts"
-import { DEFAULT_TENANT_POLICY, REVIEWER_SYSTEM_PROMPT } from "../policy.ts"
+import { DEFAULT_TENANT_POLICY } from "../policy.ts"
+import { reviewerSystemPrompt } from "../policy/harness-prompt.ts"
+import type { HarnessProfile } from "../core/harness.ts"
 import { redactSecrets } from "../redact.ts"
 import { splitModel } from "../config.ts"
 import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../types.ts"
@@ -45,22 +47,28 @@ function reconcileReasoningEscalation(result: ReviewExecutionResult): ReviewExec
   }
 }
 
+/** Environment variable holding the API key for a System One reviewer model. */
+export function systemOneApiKeyName(model: string): string {
+  const { providerID } = splitModel(model)
+  return providerID === "opencode"
+    ? "OPENCODE_API_KEY"
+    : providerID === "commandcode"
+      ? "CMD_API_KEY"
+      : providerID === "liquid-ai"
+        ? "LIQUID_API_KEY"
+        : providerID === "baseten"
+          ? "BASETEN_API_KEY"
+          : "TYPESAFE_API_KEY"
+}
+
 export function createSystemOneInvoker(
   config: ReviewerConfig,
   fetchImpl?: TypeSafeClient["fetch"],
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): SystemOneInvoke {
   const { providerID, modelID } = splitModel(config.model)
-  const keyName =
-    providerID === "opencode"
-      ? "OPENCODE_API_KEY"
-      : providerID === "commandcode"
-        ? "CMD_API_KEY"
-        : providerID === "liquid-ai"
-          ? "LIQUID_API_KEY"
-          : providerID === "baseten"
-            ? "BASETEN_API_KEY"
-            : "TYPESAFE_API_KEY"
-  const apiKey = process.env[keyName]?.trim()
+  const keyName = systemOneApiKeyName(config.model)
+  const apiKey = env[keyName]?.trim()
   if (!apiKey) throw new Error(`Missing ${keyName} for System One reviewer ${config.model}`)
   // Other providers also read LIQUID_API_KEY; never send a foreign key to Liquid AI.
   // The full shape check also keeps a malformed key out of transport errors,
@@ -108,6 +116,8 @@ export class SystemOneReviewerBackend {
     private readonly escalationModel?: string,
     private readonly invoke?: SystemOneInvoke,
     private readonly recordReviewerMs?: (envelope: ReviewEnvelope, ms: number) => void,
+    /** Harness whose reviewer prompt variant to send; OpenCode's prompt when omitted. */
+    private readonly harness?: Pick<HarnessProfile, "family" | "displayName">,
   ) {}
 
   owns(): boolean {
@@ -140,7 +150,7 @@ export class SystemOneReviewerBackend {
         envelope.actionEvidenceComplete !== false && evidence.actionEvidenceComplete
       const state: SystemOneState = {
         trustedPolicy: {
-          reviewer: REVIEWER_SYSTEM_PROMPT,
+          reviewer: reviewerSystemPrompt(this.harness),
           tenant: redactSecrets(this.config.policy ?? DEFAULT_TENANT_POLICY),
         },
         untrustedEvidence: evidence.text,

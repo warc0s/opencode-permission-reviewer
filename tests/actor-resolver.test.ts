@@ -1,7 +1,20 @@
 import { describe, expect, test } from "bun:test"
-import { resolveActorContext, unknownResolution } from "../src/context/actor-resolver.ts"
+import {
+  resolveActorContext as resolveWithReader,
+  unknownResolution,
+} from "../src/context/actor-resolver.ts"
 import type { MessageWithParts, PermissionRequest } from "../src/types.ts"
 import type { ClientResponse, OpenCodeClientLike } from "../src/opencode/types.ts"
+import { createV1ContextReader } from "../src/opencode/v1/context-reader.ts"
+
+// The resolver reads through a host-neutral ContextReader; these fixtures are V1 clients.
+type ResolverArgs = Parameters<typeof resolveWithReader>
+const resolveActorContext = (
+  request: ResolverArgs[0],
+  messages: ResolverArgs[1],
+  client: OpenCodeClientLike,
+  ...rest: ResolverArgs extends [unknown, unknown, unknown, ...infer Rest] ? Rest : never
+) => resolveWithReader(request, messages, createV1ContextReader(client), ...rest)
 
 // --- mock client ------------------------------------------------------------
 

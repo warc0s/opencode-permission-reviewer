@@ -2,35 +2,37 @@ import type { AskDecision } from "../types.ts"
 import { redactSecrets } from "../redact.ts"
 
 /**
- * Captures user answers to agent ask dialogs (the `question` tool) from the
- * OpenCode event stream and exposes them as compact, session-scoped
- * authorization evidence for the reviewer prompt.
+ * Harness-neutral store of user answers to agent ask dialogs, exposed as
+ * compact, session-scoped authorization evidence for the reviewer prompt.
  *
- * The host runs questions through a dedicated service (`question.asked` /
- * `question.replied` / `question.rejected` events) that never touches the
- * permission pipeline, so these decisions are invisible to a permission-only
- * observer. This registry is the counterpart capture layer: it is
- * enrichment-only — question events never trigger, supersede, or enforce
- * anything — and it is total (malformed events are dropped, never thrown).
+ * Harness adapters translate their own question events into the three facts
+ * below (`asked`, `answered`, `dismissed`); this module never sees a host event
+ * shape. The OpenCode V1 event parser lives in
+ * ../opencode/v1/ask-decision-events.ts and the V2 form translator in
+ * ../opencode/v2/event-codec.ts.
+ *
+ * The store is enrichment-only — ask facts never trigger, supersede, or
+ * enforce anything — and it is total (malformed facts are dropped, never
+ * thrown, even from untyped callers).
  *
  * Robustness rules:
- * - One logical ask = one record, keyed by the per-ask request ID. The v1 and
- *   v2 event spellings of the same ask upsert into the same entry, and a
- *   replayed reply or rejection is ignored.
- * - A reply or rejection without a matching pending ask is dropped (the
+ * - One logical ask = one record, keyed by the per-ask request ID. Repeated
+ *   asks for the same ID upsert into the same pending entry, and a replayed
+ *   answer or dismissal is ignored.
+ * - An answer or dismissal without a matching pending ask is dropped (the
  *   question text is unknowable after the fact).
- * - Pending asks expire (TTL) so a very late reply cannot pair with a stale
+ * - Pending asks expire (TTL) so a very late answer cannot pair with a stale
  *   question from another context.
  * - Resolved decisions are FIFO-bounded globally; the per-review limit is
  *   applied at query time, not storage time.
  * - Question and answer text is redacted before storage; a credential pasted
- *   as a custom answer must never land in the registry, prompt, or audit.
+ *   as a custom answer must never land in the store, prompt, or audit.
  */
 
 /** Marker recorded when the user dismisses an ask without answering. */
 export const DISMISSED_ANSWER = "Dismissed by user"
 
-/** Word the host uses for sub-questions the user left unanswered. */
+/** Word recorded for sub-questions the user left unanswered. */
 const UNANSWERED = "Unanswered"
 
 const MAX_PENDING = 128
@@ -58,22 +60,29 @@ export interface AskDecisionSource {
   recentFor(sessionIDs: string[], limit?: number): AskDecision[]
 }
 
-interface QuestionShape {
-  id: string
+/** A question dialog was opened in `sessionID`. `questions` are raw texts. */
+export interface AskedFact {
+  requestID: string
   sessionID: string
-  questions: string[]
+  questions: readonly string[]
 }
 
-interface ReplyShape {
+/**
+ * The user answered ask `requestID`. `answers[i]` holds the raw labels selected
+ * for question `i` (empty = unanswered); slots are paired with the asked
+ * questions positionally.
+ */
+export interface AnsweredFact {
+  requestID: string
+  answers: ReadonlyArray<readonly string[]>
+}
+
+/** The user dismissed ask `requestID` without answering. */
+export interface DismissedFact {
   requestID: string
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-function sanitizeText(value: unknown, max: number): string | undefined {
-  if (typeof value !== "string") return undefined
+function sanitizeText(value: string, max: number): string | undefined {
   const text = value.trim()
   if (!text) return undefined
   // Collapse internal whitespace so a crafted question or answer can never
@@ -83,48 +92,7 @@ function sanitizeText(value: unknown, max: number): string | undefined {
   return redacted.length <= max ? redacted : redacted.slice(0, max)
 }
 
-/** Normalize a `question.(v2.)asked` payload into question texts. */
-function parseAsked(properties: unknown): QuestionShape | undefined {
-  if (!isObject(properties)) return
-  if (typeof properties.id !== "string" || typeof properties.sessionID !== "string") return
-  if (!Array.isArray(properties.questions)) return
-  const questions: string[] = []
-  for (const raw of properties.questions) {
-    if (!isObject(raw)) continue
-    const text = sanitizeText(raw.question, QUESTION_MAX_CHARS)
-    if (text !== undefined) questions.push(text)
-  }
-  if (questions.length === 0) return
-  return { id: properties.id, sessionID: properties.sessionID, questions }
-}
-
-/** Normalize a `question.(v2.)replied` payload into per-question answers
- *  (each an array of selected labels). Pairing/padding against the asked
- *  questions happens where the pending entry is known. */
-function parseReply(properties: unknown): { requestID: string; answers: string[] } | undefined {
-  if (!isObject(properties)) return
-  if (typeof properties.requestID !== "string") return
-  if (!Array.isArray(properties.answers)) return
-  const perQuestion: string[] = []
-  for (const raw of properties.answers) {
-    if (!Array.isArray(raw)) continue
-    const labels = raw.filter((label): label is string => typeof label === "string")
-    perQuestion.push(
-      labels.length === 0
-        ? UNANSWERED
-        : (sanitizeText(labels.join(", "), ANSWER_MAX_CHARS) ?? UNANSWERED),
-    )
-  }
-  if (perQuestion.length === 0) return
-  return { requestID: properties.requestID, answers: perQuestion }
-}
-
-function parseReplyTarget(properties: unknown): ReplyShape | undefined {
-  if (!isObject(properties)) return
-  return typeof properties.requestID === "string" ? { requestID: properties.requestID } : undefined
-}
-
-export class AskDecisionRegistry implements AskDecisionSource {
+export class AskDecisionStore implements AskDecisionSource {
   private readonly pending = new Map<string, PendingAsk>()
   private readonly resolved = new Map<string, ResolvedDecision>()
   private readonly log: Logger
@@ -135,69 +103,72 @@ export class AskDecisionRegistry implements AskDecisionSource {
     this.now = now
   }
 
-  /**
-   * Observe one raw event. Total: never throws; anything malformed or
-   * unrelated is dropped silently. Must be called synchronously from the event
-   * hook so registry mutations are visible to reviews started later.
-   */
-  observe(event: unknown): void {
-    if (!isObject(event)) return
-    switch (event.type) {
-      case "question.asked":
-      case "question.v2.asked": {
-        const asked = parseAsked(event.properties)
-        if (asked === undefined) return
-        // A late duplicate ask for an already-resolved request is a replay.
-        if (this.resolved.has(asked.id)) return
-        this.prunePending()
-        this.pending.set(asked.id, {
-          sessionID: asked.sessionID,
-          questions: asked.questions,
-          askedAt: this.now(),
-        })
-        return
-      }
-      case "question.replied":
-      case "question.v2.replied": {
-        const reply = parseReply(event.properties)
-        if (reply === undefined) return
-        const pending = this.takePending(reply.requestID)
-        if (pending === undefined) return
-        this.store(reply.requestID, pending.sessionID, {
-          at: this.now(),
-          question: pending.questions.join(" | "),
-          // Clamp to the asked questions: missing slots are unanswered, and
-          // extra slots in a malformed event are orphan noise.
-          answer: pending.questions
-            .map((_, index) => reply.answers[index] ?? UNANSWERED)
-            .join(" | "),
-        })
-        this.log("ask decision captured", {
-          requestID: reply.requestID,
-          sessionID: pending.sessionID,
-        })
-        return
-      }
-      case "question.rejected":
-      case "question.v2.rejected": {
-        const target = parseReplyTarget(event.properties)
-        if (target === undefined) return
-        const pending = this.takePending(target.requestID)
-        if (pending === undefined) return
-        this.store(target.requestID, pending.sessionID, {
-          at: this.now(),
-          question: pending.questions.join(" | "),
-          answer: DISMISSED_ANSWER,
-        })
-        this.log("ask dismissed by user", {
-          requestID: target.requestID,
-          sessionID: pending.sessionID,
-        })
-        return
-      }
-      default:
-        return
+  /** Record an opened ask. Dropped when no question carries usable text. */
+  asked(fact: AskedFact): void {
+    if (typeof fact.requestID !== "string" || typeof fact.sessionID !== "string") return
+    if (!Array.isArray(fact.questions)) return
+    const questions: string[] = []
+    for (const raw of fact.questions as readonly unknown[]) {
+      if (typeof raw !== "string") continue
+      const text = sanitizeText(raw, QUESTION_MAX_CHARS)
+      if (text !== undefined) questions.push(text)
     }
+    if (questions.length === 0) return
+    // A late duplicate ask for an already-resolved request is a replay.
+    if (this.resolved.has(fact.requestID)) return
+    this.prunePending()
+    this.pending.set(fact.requestID, {
+      sessionID: fact.sessionID,
+      questions,
+      askedAt: this.now(),
+    })
+  }
+
+  /** Resolve a pending ask with the user's answers. Dropped without slots. */
+  answered(fact: AnsweredFact): void {
+    if (typeof fact.requestID !== "string" || !Array.isArray(fact.answers)) return
+    const perQuestion: string[] = []
+    for (const raw of fact.answers as readonly unknown[]) {
+      // Total against untyped callers: non-list slots and non-text labels are
+      // dropped, exactly as a malformed host event would be.
+      if (!Array.isArray(raw)) continue
+      const labels = raw.filter((label): label is string => typeof label === "string")
+      perQuestion.push(
+        labels.length === 0
+          ? UNANSWERED
+          : (sanitizeText(labels.join(", "), ANSWER_MAX_CHARS) ?? UNANSWERED),
+      )
+    }
+    if (perQuestion.length === 0) return
+    const pending = this.takePending(fact.requestID)
+    if (pending === undefined) return
+    this.store(fact.requestID, pending.sessionID, {
+      at: this.now(),
+      question: pending.questions.join(" | "),
+      // Clamp to the asked questions: missing slots are unanswered, and
+      // extra slots in a malformed fact are orphan noise.
+      answer: pending.questions.map((_, index) => perQuestion[index] ?? UNANSWERED).join(" | "),
+    })
+    this.log("ask decision captured", {
+      requestID: fact.requestID,
+      sessionID: pending.sessionID,
+    })
+  }
+
+  /** Resolve a pending ask as dismissed by the user. */
+  dismissed(fact: DismissedFact): void {
+    if (typeof fact.requestID !== "string") return
+    const pending = this.takePending(fact.requestID)
+    if (pending === undefined) return
+    this.store(fact.requestID, pending.sessionID, {
+      at: this.now(),
+      question: pending.questions.join(" | "),
+      answer: DISMISSED_ANSWER,
+    })
+    this.log("ask dismissed by user", {
+      requestID: fact.requestID,
+      sessionID: pending.sessionID,
+    })
   }
 
   /**
@@ -230,7 +201,7 @@ export class AskDecisionRegistry implements AskDecisionSource {
   }
 
   private takePending(requestID: string): PendingAsk | undefined {
-    // Replies and rejections must not pair with an expired ask, even when no
+    // Answers and dismissals must not pair with an expired ask, even when no
     // new ask arrived to trigger the routine pruning.
     this.pruneExpired()
     const pending = this.pending.get(requestID)

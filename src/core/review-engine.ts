@@ -8,6 +8,7 @@ import { emergencyBrakeReason } from "../emergency-brake.ts"
 import { evaluatePolicy } from "../policy/policy-engine.ts"
 import { applyEscalationDisposition } from "../escalation.ts"
 import { sourceCommand } from "../evidence/source-command.ts"
+import { OPENCODE_V1, type HarnessProfile } from "./harness.ts"
 
 export interface ReviewEnginePorts {
   collect(request: PermissionRequest): Promise<ReviewEnvelope>
@@ -15,6 +16,8 @@ export interface ReviewEnginePorts {
   active(): boolean
   auxiliarySession(sessionID: string): boolean
   observe(envelope: ReviewEnvelope): void
+  /** Harness the request came from; names its CLI in user guidance. OpenCode when omitted. */
+  readonly harness?: HarnessProfile | undefined
 }
 
 /** Evaluate policy and evidence without applying a permission or publishing UI. */
@@ -134,6 +137,6 @@ export async function evaluateReview(
   if (disposed.kind === "allow" || !needsScriptGuidance) return disposed
   return {
     ...disposed,
-    reason: `${disposed.reason} To inspect this script, stage its exact bytes locally and generate a hash-checked SSH command with opencode-permission-reviewer script command --file PATH --host HOST.`,
+    reason: `${disposed.reason} To inspect this script, stage its exact bytes locally and generate a hash-checked SSH command with ${(ports.harness ?? OPENCODE_V1).cliName} script command --file PATH --host HOST.`,
   }
 }

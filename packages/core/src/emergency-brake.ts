@@ -354,12 +354,12 @@ function isDeviceDestruction(analyzed: AnalyzedSegment[]): boolean {
       if (
         (redirections[commandIndex] ?? []).some((redirection) => {
           const operator = redirection.operator.replace(/^\d+/, "")
+          // `N>&word` duplicates a descriptor only when word is a number or
+          // `-`; with any other word bash and zsh write to that file (`1>&f`
+          // is `>&f`), so a descriptor prefix does not make it harmless.
           const writes =
             [">", ">>", ">|", "&>", "&>>", "<>"].includes(operator) ||
-            (operator === ">&" &&
-              !/^\d/.test(redirection.operator) &&
-              redirection.target !== "-" &&
-              !/^\d+$/.test(redirection.target))
+            (operator === ">&" && redirection.target !== "-" && !/^\d+$/.test(redirection.target))
           return writes && isBlockDeviceTarget(redirection.target)
         })
       )

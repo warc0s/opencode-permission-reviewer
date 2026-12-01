@@ -17,7 +17,7 @@ export const PINNED_BLOBS = {
   "packages/core/src/policy/policy-engine.ts": "b4470dc188d956cc0ed25454c2d34465110fe1be",
   "packages/core/src/escalation.ts": "947f5ed665600927e21be343995cdc4993a45f5a",
   "packages/core/src/core/review-engine.ts": "3491023ea7d53fcb85f4e7597546bdd749e6d085",
-  "packages/core/src/emergency-brake.ts": "f583b97b7d917b785c39ab208faa80b45fb6b6e8",
+  "packages/core/src/emergency-brake.ts": "ece640c1437ed16556e6be85b3feab4f2c0974f4",
   "packages/core/src/redact.ts": "27f14d86cee160ca4d759b13bc681212ddc649c5",
   "packages/core/src/capability/command-parser.ts": "926def261a0f1af1eec4a5991a89eb24da32af59",
   "packages/core/src/capability/bash-analyzer.ts": "86e5b6eabba376a087a99fed4cfa13185c9819ca",

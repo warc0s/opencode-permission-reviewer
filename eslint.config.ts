@@ -10,7 +10,12 @@ import globals from "globals"
 // under lint churn. Type-checked rules are deferred to a later release.
 export default tseslint.config(
   {
-    ignores: ["dist/**", "node_modules/**", "coverage/**", "tests/live-fixture/**"],
+    ignores: [
+      "**/dist/**",
+      "**/node_modules/**",
+      "coverage/**",
+      "packages/opencode/tests/live-fixture/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

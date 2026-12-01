@@ -1,0 +1,2 @@
+[test]
+preload = ["../core/tests/setup/isolate-global-config.ts"]

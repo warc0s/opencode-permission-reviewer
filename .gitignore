@@ -40,7 +40,18 @@ coverage/
 /codex
 
 # test scratch directories
-tests/.tmp-reviewer-isolated/
+packages/opencode/tests/.tmp-reviewer-isolated/
 __pycache__/
 .pytest_cache/
 /plan_*.md
+
+# root documents staged into packages at build time (scripts/stage-package-files.ts)
+/packages/opencode/README.md
+/packages/opencode/CHANGELOG.md
+/packages/opencode/MIGRATION.md
+/packages/opencode/NOTICE
+/packages/opencode/LICENSE
+/packages/opencode/SECURITY.md
+/packages/antigravity/LICENSE
+/packages/antigravity/NOTICE
+/packages/antigravity/SECURITY.md

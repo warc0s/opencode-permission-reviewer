@@ -2,7 +2,12 @@ dist/
 node_modules/
 coverage/
 bun.lock
-tests/live-fixture/
+packages/opencode/tests/live-fixture/
+/packages/opencode/README.md
+/packages/opencode/CHANGELOG.md
+/packages/opencode/MIGRATION.md
+/packages/opencode/SECURITY.md
+/packages/antigravity/SECURITY.md
 *.lock
 *.log
 plan_*.md

@@ -23,6 +23,8 @@ export default defineConfig({
       ignoreDeprecations: "6.0",
     },
   },
+  // The private workspace engine is always inlined; it is never published.
+  noExternal: [/^@permission-reviewer\//],
   external: [
     "@opencode-ai/plugin",
     "@opencode-ai/plugin/tui",

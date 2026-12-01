@@ -1,2 +1,5 @@
+[install]
+linker = "hoisted"
+
 [test]
-preload = ["./tests/setup/isolate-global-config.ts"]
+preload = ["./packages/core/tests/setup/isolate-global-config.ts"]

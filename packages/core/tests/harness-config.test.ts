@@ -424,7 +424,9 @@ describe("layered config — project layers cannot relax trusted settings", () =
     writeNeutral({ policyRules: [rule], harnesses: { opencode: { escalationMode: "deny" } } })
     const loaded = loadResolvedConfig(undefined, project)
     expect(loaded.escalationMode).toBe("deny")
-    expect(loaded.policyRules.find((r) => r.id === "neutral-manual-remote")?.source).toBe("project")
+    expect(loaded.policyRules.find((r) => r.id === "project:neutral-manual-remote")?.source).toBe(
+      "project",
+    )
   })
 })
 
@@ -570,7 +572,14 @@ describe("layered config — policyRules combine across shared and harness layer
     writeNeutral({ policyRules: [rule("neutral", "manual", "inline")] })
     writeProject({ policyRules: [rule("project", "deny", "project")] })
     const loaded = loadResolvedConfig(undefined, project)
-    expect(ids(loaded)).toEqual(["shared-root", "shared-section", "global", "neutral", "project"])
+    // Project rule ids carry the fixed "project:" provenance prefix.
+    expect(ids(loaded)).toEqual([
+      "shared-root",
+      "shared-section",
+      "global",
+      "project:neutral",
+      "project:project",
+    ])
     expect(loaded.policyRules.map((entry) => entry.source)).toEqual([
       "global",
       "global",
@@ -582,8 +591,8 @@ describe("layered config — policyRules combine across shared and harness layer
     expect(ids(loadResolvedConfig(undefined, project))).toEqual([
       "shared-root",
       "shared-section",
-      "neutral",
-      "project",
+      "project:neutral",
+      "project:project",
     ])
     // Another harness gets the shared root but not the OpenCode section.
     expect(ids(loadResolvedConfig(undefined, undefined, "trusted", ANTIGRAVITY))).toEqual([
@@ -600,7 +609,7 @@ describe("layered config — policyRules combine across shared and harness layer
       project,
       "unknown",
     )
-    expect(ids(loaded)).toEqual(["shared-deny", "global-manual", "inline-allow"])
+    expect(ids(loaded)).toEqual(["shared-deny", "global-manual", "project:inline-allow"])
     expect(loaded.policyRules[2]?.source).toBe("project")
   })
 
@@ -649,7 +658,7 @@ describe("layered config — policyRules combine across shared and harness layer
     // Invalid project rules are still only dropped, never degrading.
     writeProject({ policyRules: [broken, rule("project-deny", "deny", "project")] })
     loaded = loadResolvedConfig(undefined, project)
-    expect(ids(loaded)).toEqual(["shared-deny", "project-deny"])
+    expect(ids(loaded)).toEqual(["shared-deny", "project:project-deny"])
     expect(loaded.configDegraded).toBeUndefined()
   })
 

@@ -9,7 +9,7 @@ import {
   writeSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, resolve } from "node:path"
+import { dirname, isAbsolute, resolve } from "node:path"
 import type { ReviewAuditRecord, ReviewerConfig } from "./types.ts"
 import { redactSecrets } from "./redact.ts"
 import { OPENCODE_V1 } from "./core/harness.ts"
@@ -25,14 +25,25 @@ const O_APPEND = typeof fsConstants.O_APPEND === "number" ? fsConstants.O_APPEND
 const O_NOFOLLOW = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0
 const O_NONBLOCK = typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0
 
-export function expandHome(path: string): string {
-  if (path === "~") return homedir()
-  if (path.startsWith("~/")) return resolve(homedir(), path.slice(2))
-  return resolve(path)
+/** Expand a leading `~` against the home directory. A `~` path is only ever
+ *  anchored to an ABSOLUTE home: Node's homedir() is "" under `HOME=` and a
+ *  relative HOME is returned verbatim, and resolving against either would land
+ *  in the working directory, usually the repository under review (the same
+ *  rule the loader applies to the trusted config layers). Such a path throws
+ *  instead of resolving anywhere relative. Other paths resolve as before.
+ *  `home` exists for tests. */
+export function expandHome(path: string, home: string = homedir()): string {
+  if (path !== "~" && !path.startsWith("~/")) return resolve(path)
+  if (!isAbsolute(home)) {
+    throw new Error(`${path} was not resolved: the home directory is unset or not an absolute path`)
+  }
+  return path === "~" ? home : resolve(home, path.slice(2))
 }
 
 /** Resolve the audit path the way the writer does. `defaultPath` is the
- *  harness profile's `defaultAuditPath` (OpenCode's when omitted). */
+ *  harness profile's `defaultAuditPath` (OpenCode's when omitted). Throws when
+ *  the path depends on `~` and the home directory is not absolute (see
+ *  expandHome); the writer turns that into a logged write failure. */
 export function resolveAuditPath(
   config: ReviewerConfig,
   defaultPath: string = DEFAULT_AUDIT_PATH,
@@ -272,7 +283,21 @@ export function createAuditWriter(
   defaultPath: string = DEFAULT_AUDIT_PATH,
 ): ((record: ReviewAuditRecord) => Promise<void>) | undefined {
   if (!config.audit) return
-  const path = resolveAuditPath(config, defaultPath)
+  let path: string
+  try {
+    path = resolveAuditPath(config, defaultPath)
+  } catch (error) {
+    // A `~` path without an absolute home has no safe destination: nothing is
+    // written anywhere (never relative to the working directory), and every
+    // record reports the loss through the same channel as any append failure.
+    // The writer still exists so the failure stays visible, and it never
+    // throws, so no decision changes.
+    const unresolved = config.auditPath ?? defaultPath
+    const message = error instanceof Error ? error.message : String(error)
+    return async () => {
+      logger?.("failed to append audit record", { path: unresolved, error: message })
+    }
+  }
   let ready: Promise<void> | undefined
   return async (record) => {
     try {

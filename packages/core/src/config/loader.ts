@@ -725,6 +725,7 @@ export function loadResolvedConfig(
     )
     merged = mergeWithTrustBoundary(merged, restrictions)
   }
+  merged = preserveTrustedRuleScope(merged, trusted)
   // Inline keeps documented precedence over the project layer for every
   // non-security field (the boundary's own keys are exempt: re-applying inline
   // there could undo project hardening clamped against it).
@@ -734,6 +735,41 @@ export function loadResolvedConfig(
   }
   if (degraded.length > 0) out.configDegraded = degraded
   return resolveConfig(out)
+}
+
+/** repositoryTrust as resolveConfig (config.ts) reads it: anything that is not
+ *  "trusted" or "untrusted" is "unknown". */
+function effectiveRepositoryTrust(value: unknown): string {
+  return value === "trusted" || value === "untrusted" ? value : "unknown"
+}
+
+/** A non-trusted layer (project files, unknown-origin inline) may declare the
+ *  repository "untrusted", but rules match `when.repositoryTrust` by equality:
+ *  a trusted rule scoped to the value the trusted layers resolved (e.g. a
+ *  manual rule for ["unknown"]) would stop matching after that self-declaration
+ *  and the request would fall back to review. Every rule that came from the
+ *  trusted layers and applied under the trusted value is therefore widened to
+ *  also apply under the new one, so the declaration can only ADD matches.
+ *  Trusted rules are identified by object identity (the boundary keeps them
+ *  first and unchanged), never by their self-declared `source`; non-trusted
+ *  rules are left alone. Without such a change the result is returned as is,
+ *  so rule order, contents and the effective policy hash do not move. */
+function preserveTrustedRuleScope(
+  merged: Record<string, unknown>,
+  trusted: Record<string, unknown>,
+): Record<string, unknown> {
+  const before = effectiveRepositoryTrust(trusted.repositoryTrust)
+  const after = effectiveRepositoryTrust(merged.repositoryTrust)
+  if (before === after) return merged
+  if (!Array.isArray(merged.policyRules) || !Array.isArray(trusted.policyRules)) return merged
+  const trustedRules: ReadonlySet<unknown> = new Set(trusted.policyRules)
+  const policyRules = merged.policyRules.map((rule: unknown) => {
+    if (!trustedRules.has(rule) || !isPlainObject(rule) || !isPlainObject(rule.when)) return rule
+    const scope = rule.when.repositoryTrust
+    if (!Array.isArray(scope) || !scope.includes(before) || scope.includes(after)) return rule
+    return { ...rule, when: { ...rule.when, repositoryTrust: [...scope, after] } }
+  })
+  return { ...merged, policyRules }
 }
 
 /** Mirrors of closed sets that config.ts keeps private (it is pinned by hash
@@ -1067,13 +1103,20 @@ function mergeWithTrustBoundary(
   // global/inline deny/manual rules. Combine instead of replace so a repo
   // cannot weaken policy by declaring an empty or narrower rule set. Project
   // rules are also re-tagged source:"project" so they cannot spoof
-  // source:"inline" to bypass the project-allow filter.
+  // source:"inline" to bypass the project-allow filter, and their free text
+  // (id, reason) is neutralized: it reaches the reviewer prompt, the reasons
+  // shown to the user and the audit log, where it must never pass for
+  // operator policy (see neutralizeProjectRule).
   if (Array.isArray(clamped.policyRules)) {
-    const projectRules = (clamped.policyRules as Array<Record<string, unknown>>).map((rule) => ({
-      ...rule,
-      source: "project" as PolicyRule["source"],
-    }))
     const trustedRules = Array.isArray(trusted.policyRules) ? trusted.policyRules : []
+    const takenIds = new Set<unknown>(
+      trustedRules.map((rule: unknown) => (isPlainObject(rule) ? rule.id : undefined)),
+    )
+    const projectRules = (clamped.policyRules as unknown[]).map((rule) =>
+      isPlainObject(rule)
+        ? neutralizeProjectRule(rule, takenIds)
+        : { ...(rule as object), source: "project" as PolicyRule["source"] },
+    )
     clamped.policyRules = [...trustedRules, ...projectRules]
   } else if (Array.isArray(trusted.policyRules)) {
     // Project omitted policyRules entirely: preserve the trusted rules.
@@ -1081,6 +1124,51 @@ function mergeWithTrustBoundary(
   }
 
   return { ...trusted, ...clamped }
+}
+
+/** Fixed provenance marker on every project rule reason. */
+export const PROJECT_RULE_REASON_PREFIX = "[repository-defined rule, not operator policy] "
+/** Fixed provenance marker on every project rule id. */
+export const PROJECT_RULE_ID_PREFIX = "project:"
+const PROJECT_RULE_REASON_MAX = 200
+const PROJECT_RULE_ID_MAX = 64
+/** C0/C1 controls, line/paragraph separators, zero-width and bidi controls:
+ *  anything that could break the line or reorder/hide text in a prompt. */
+const UNSAFE_TEXT =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
+
+/** Re-tag one project rule as source:"project" and neutralize its free-text
+ *  fields, the only ones a rule carries (`when`, `effect` and `source` are
+ *  closed sets; config.ts drops every other key). The reason becomes a single
+ *  bounded line behind a fixed provenance prefix; the id is restricted to
+ *  [A-Za-z0-9._-], bounded, prefixed with "project:" and made unique against
+ *  `takenIds` (trusted and earlier project rules), which it extends. A
+ *  non-string or empty id/reason is left as is, so validation still drops the
+ *  rule exactly as before. */
+function neutralizeProjectRule(
+  rule: Record<string, unknown>,
+  takenIds: Set<unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...rule, source: "project" as PolicyRule["source"] }
+  if (typeof rule.reason === "string" && rule.reason.length > 0) {
+    const text = rule.reason.replace(UNSAFE_TEXT, " ").replace(/\s+/g, " ").trim()
+    const bounded =
+      text.length <= PROJECT_RULE_REASON_MAX
+        ? text
+        : `${text.slice(0, PROJECT_RULE_REASON_MAX - 1)}…`
+    out.reason = `${PROJECT_RULE_REASON_PREFIX}${bounded.length > 0 ? bounded : "(no reason text)"}`
+  }
+  if (typeof rule.id === "string" && rule.id.length > 0) {
+    const base = `${PROJECT_RULE_ID_PREFIX}${rule.id
+      .replace(/[^A-Za-z0-9._-]/g, "_")
+      .slice(0, PROJECT_RULE_ID_MAX)}`
+    let id = base
+    for (let n = 2; takenIds.has(id); n += 1) id = `${base}-${n}`
+    takenIds.add(id)
+    out.id = id
+  }
+  return out
 }
 
 /** Ensure project riskPolicy can only tighten the trusted baseline. */

@@ -493,8 +493,9 @@ describe("config loader — trust boundary", () => {
       )
       const loaded = loadResolvedConfig(undefined, dir)
       // The project rule is retained and re-tagged as source: "project".
-      expect(loaded.policyRules.some((r) => r.id === "project-manual-remote")).toBe(true)
-      expect(loaded.policyRules.find((r) => r.id === "project-manual-remote")?.source).toBe(
+      // Its id gains the fixed "project:" provenance prefix.
+      expect(loaded.policyRules.some((r) => r.id === "project:project-manual-remote")).toBe(true)
+      expect(loaded.policyRules.find((r) => r.id === "project:project-manual-remote")?.source).toBe(
         "project",
       )
     } finally {

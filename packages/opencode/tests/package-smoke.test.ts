@@ -253,6 +253,31 @@ describe("supply-chain surface", () => {
       expect(bundle).not.toMatch(/(?:from|import|require)\s*\(?\s*["']effect(?:\/|["'])/)
     }
   }, 120_000)
+
+  test("the private workspace engine never leaks into the tarball", async () => {
+    const files = await listTarball(packOnce())
+    // The engine is a private workspace package: it is inlined into the
+    // bundles, the declarations, and the raw TUI copy, and nothing published
+    // may name it (consumers could not resolve it).
+    const textMembers = files.filter((f) => /\.(js|ts|tsx|json)$/.test(f))
+    expect(textMembers.length).toBeGreaterThan(0)
+    const leaking: string[] = []
+    for (const member of textMembers) {
+      if ((await readFromTarball(packOnce(), member)).includes("@permission-reviewer")) {
+        leaking.push(member)
+      }
+    }
+    expect(leaking).toEqual([])
+  }, 120_000)
+
+  test("the published declarations only import the host plugin SDKs", async () => {
+    const declarations = await readFromTarball(packOnce(), "dist/index.d.ts")
+    const imported = [
+      ...declarations.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;'"]*?\bfrom\s*["']([^"']+)["']/g),
+      ...declarations.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g),
+    ].map((match) => match[1]!)
+    expect([...new Set(imported)].sort()).toEqual(["@opencode-ai/plugin", "@opencode/plugin"])
+  }, 120_000)
 })
 
 // The TUI overlay is raw TSX that the host compiles against ITS @opentui/solid

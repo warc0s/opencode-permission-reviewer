@@ -13,7 +13,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
-    "build": "bun --cwd packages/opencode run build && bun --cwd packages/antigravity run build",
+    "build": "bun run --cwd packages/opencode build && bun run --cwd packages/antigravity build",
     "test": "bun test",
     "test:stress": "bun test packages/opencode/tests/stress.test.ts --timeout 30000",
     "test:package": "bun test packages/opencode/tests/package-smoke.test.ts --timeout 120000",

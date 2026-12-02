@@ -94,6 +94,25 @@ def mcp_servers(host, directory):
     return response.get("data", response)
 
 
+def wait_for_mcp_start(host, starts):
+    """Poll the MCP inventory until the fixture has recorded a start, and return its records.
+
+    The fixture creates the file before it writes its line, so the file existing
+    is not enough: an empty read there used to fail the single-start assertion.
+    """
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        mcp_servers(host, host["project"])
+        try:
+            records = [line for line in starts.read_text().splitlines(keepends=True) if line.endswith("\n")]
+        except OSError:
+            records = []
+        if records:
+            return records
+        time.sleep(0.05)
+    return []
+
+
 def audit_records(host):
     try:
         return [json.loads(line) for line in (host["root"] / "reviewer-audit.jsonl").read_text().splitlines()]
@@ -324,12 +343,7 @@ def test_v2_reuses_mcp_free_reviewer_location(launch_host, activate_host, model_
                        global_config=provider)
     activate_host(host, "v2")
 
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and not starts.exists():
-        mcp_servers(host, host["project"])
-        time.sleep(0.05)
-    assert starts.exists(), "Operational MCP did not start"
-    assert len(starts.read_text().splitlines()) == 1
+    assert len(wait_for_mcp_start(host, starts)) == 1, "Operational MCP did not start exactly once"
 
     def review(index):
         session = request(host, "/api/session", {"title": f"Fixture operation {index}",
@@ -422,12 +436,7 @@ def test_v2_strips_plugin_added_mcp_from_reviewer_location(launch_host, activate
                        global_config=provider)
     activate_host(host, "v2")
 
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and not starts.exists():
-        mcp_servers(host, host["project"])
-        time.sleep(0.05)
-    assert starts.exists(), "Plugin-added operational MCP did not start"
-    assert len(starts.read_text().splitlines()) == 1
+    assert len(wait_for_mcp_start(host, starts)) == 1, "Plugin-added operational MCP did not start exactly once"
 
     reviewer_ids = []
     reviewer_directories = []

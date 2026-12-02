@@ -126,6 +126,9 @@ const hostEnv: Record<string, string | undefined> = {
   OPENCODE_CONFIG: join(configHome, "opencode", "opencode.json"),
   OPENCODE_CONFIG_CONTENT: "{}",
   OPENCODE_SERVER_PASSWORD: hostPassword,
+  // The host audits its plugin SDK install; advisories on SDK dependencies
+  // stretch a cold install from ~5 s to ~50 s (see compatibility/conftest.py).
+  npm_config_audit: "false",
 }
 // A desktop shell may export a profile config dir for the V2 runtime; the
 // pinned host would load that user config instead of the isolated one, so

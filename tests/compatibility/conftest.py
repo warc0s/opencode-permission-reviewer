@@ -59,6 +59,10 @@ def isolated_env(root, home):
         "XDG_CACHE_HOME": str(root / "cache"),
         "XDG_STATE_HOME": str(root / "state"),
         "TERM": "xterm-256color",
+        # V1 audits its plugin SDK install. Each advisory on an SDK dependency
+        # makes npm fetch full packuments, which has taken a cold install from
+        # ~5 s to ~50 s and past the activation timeout.
+        "npm_config_audit": "false",
     }
 
 

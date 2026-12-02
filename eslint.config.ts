@@ -15,6 +15,7 @@ export default tseslint.config(
       "**/node_modules/**",
       "coverage/**",
       "packages/opencode/tests/live-fixture/**",
+      "website/**",
     ],
   },
   js.configs.recommended,

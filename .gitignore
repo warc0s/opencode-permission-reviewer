@@ -10,6 +10,9 @@ AGENTS.md
 # local reference docs (kept in the checkout, never published)
 /docs/
 
+# local website workspace (kept in the checkout, never published)
+/website/
+
 # local implementation plan (private to this checkout, never publish)
 opencode-permission-reviewer-v1.0.0-plan.md
 

@@ -120,5 +120,6 @@ To exercise the distributed artifact, build first and run
 the manager). Set `PLUGIN_PACKAGE_PATH` to the returned `packagePath` before
 running pytest. Both installation modes disable lifecycle scripts. CI runs
 both managers against every pinned host, including real PTY rendering.
-The separate weekly host advisory only reports registry drift and does not
-change the supported-version contract.
+The separate daily host advisory reports registry drift and runs the
+functional suites against the latest host of each generation on `dev`. It
+never gates merges and does not change the supported-version contract.

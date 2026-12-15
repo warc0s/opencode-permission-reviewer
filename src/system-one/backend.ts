@@ -171,7 +171,7 @@ export function createSystemOneInvoker(
         `Missing base URL for System One provider "${providerID}" (reviewer ${config.model})`,
       )
     }
-    const baseURL = normalizeSystemOneBaseURL(rawBaseURL)
+    const baseURL = normalizeSystemOneBaseURL(rawBaseURL, generic.allowInsecureHTTP === true)
     if (baseURL === undefined) {
       throw new Error(
         `Invalid base URL for System One provider "${providerID}" (reviewer ${config.model})`,

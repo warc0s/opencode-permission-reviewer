@@ -85,9 +85,14 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"])
 
 /** Normalize a System One base URL to an origin+path root. Rejects credentials,
  *  query strings, fragments, and non-HTTPS URLs (loopback HTTP is allowed for
- *  local servers). Strips a trailing `/v1/systemone`, then `/v1`, then slashes so
- *  an operator may paste the full endpoint. Returns `undefined` when invalid. */
-export function normalizeSystemOneBaseURL(raw: string): string | undefined {
+ *  local servers; `allowInsecureHTTP` opts in to plain HTTP on a trusted
+ *  non-loopback host). Strips a trailing `/v1/systemone`, then `/v1`, then
+ *  slashes so an operator may paste the full endpoint. Returns `undefined` when
+ *  invalid. */
+export function normalizeSystemOneBaseURL(
+  raw: string,
+  allowInsecureHTTP = false,
+): string | undefined {
   let url: URL
   try {
     url = new URL(raw)
@@ -97,7 +102,8 @@ export function normalizeSystemOneBaseURL(raw: string): string | undefined {
   if (url.username.length > 0 || url.password.length > 0) return undefined
   if (url.search.length > 0 || url.hash.length > 0) return undefined
   if (url.protocol !== "https:") {
-    if (url.protocol !== "http:" || !LOOPBACK_HOSTS.has(url.hostname)) return undefined
+    if (url.protocol !== "http:" || (!allowInsecureHTTP && !LOOPBACK_HOSTS.has(url.hostname)))
+      return undefined
   }
   let path = url.pathname.replace(/\/+$/, "")
   if (path.endsWith("/v1/systemone")) path = path.slice(0, -"/v1/systemone".length)
@@ -114,9 +120,12 @@ export function systemOneProviderIssue(value: unknown, model: string): string | 
     return "systemOneProvider must be an object"
   }
   const source = value as Record<string, unknown>
-  const known = new Set(["providerID", "baseURL", "apiKeyEnv"])
+  const known = new Set(["providerID", "baseURL", "apiKeyEnv", "allowInsecureHTTP"])
   for (const key of Object.keys(source)) {
     if (!known.has(key)) return `systemOneProvider has unknown key "${key}"`
+  }
+  if (source.allowInsecureHTTP !== undefined && typeof source.allowInsecureHTTP !== "boolean") {
+    return "systemOneProvider.allowInsecureHTTP must be a boolean"
   }
   const providerID = source.providerID
   if (typeof providerID !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(providerID)) {
@@ -135,7 +144,7 @@ export function systemOneProviderIssue(value: unknown, model: string): string | 
   if (source.baseURL !== undefined) {
     if (
       typeof source.baseURL !== "string" ||
-      normalizeSystemOneBaseURL(source.baseURL) === undefined
+      normalizeSystemOneBaseURL(source.baseURL, source.allowInsecureHTTP === true) === undefined
     ) {
       return "systemOneProvider.baseURL must be a valid HTTPS (or loopback HTTP) URL without credentials, query, or fragment"
     }
@@ -165,13 +174,17 @@ export function resolveSystemOneProvider(
   if (value === undefined || systemOneProviderIssue(value, model) !== undefined) return undefined
   const source = value as Record<string, unknown>
   const providerID = source.providerID as string
+  const allowInsecureHTTP = source.allowInsecureHTTP === true
   const baseURL =
-    typeof source.baseURL === "string" ? normalizeSystemOneBaseURL(source.baseURL) : undefined
+    typeof source.baseURL === "string"
+      ? normalizeSystemOneBaseURL(source.baseURL, allowInsecureHTTP)
+      : undefined
   const apiKeyEnv = typeof source.apiKeyEnv === "string" ? source.apiKeyEnv : undefined
   return {
     providerID,
     ...(baseURL === undefined ? {} : { baseURL }),
     ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
+    ...(allowInsecureHTTP ? { allowInsecureHTTP: true } : {}),
   }
 }
 

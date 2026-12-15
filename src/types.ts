@@ -137,6 +137,9 @@ export interface SystemOneProviderConfig {
   baseURL?: string
   /** Optional environment-variable fallback for the API key. */
   apiKeyEnv?: string
+  /** Explicit opt-in for plain HTTP on a non-loopback host (for a trusted LAN
+   *  inference server). Defaults to false; HTTPS is otherwise required. */
+  allowInsecureHTTP?: boolean
 }
 
 /** Credentials resolved for a provider from the host's provider config. */

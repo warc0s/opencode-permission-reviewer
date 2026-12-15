@@ -738,6 +738,10 @@ describe("generic System One provider", () => {
     expect(normalizeSystemOneBaseURL("http://127.0.0.1/api")).toBe("http://127.0.0.1/api")
     expect(normalizeSystemOneBaseURL("http://[::1]/api")).toBe("http://[::1]/api")
     expect(normalizeSystemOneBaseURL("http://example.internal/api")).toBeUndefined()
+    expect(normalizeSystemOneBaseURL("http://rel.local:8000/api", true)).toBe(
+      "http://rel.local:8000/api",
+    )
+    expect(normalizeSystemOneBaseURL("http://rel.local:8000/api")).toBeUndefined()
     expect(normalizeSystemOneBaseURL("https://user:pass@example.internal/api")).toBeUndefined()
     expect(normalizeSystemOneBaseURL("https://example.internal/api?x=1")).toBeUndefined()
     expect(normalizeSystemOneBaseURL("https://example.internal/api#frag")).toBeUndefined()
@@ -754,6 +758,39 @@ describe("generic System One provider", () => {
       baseURL: "https://example.internal/api",
       apiKeyEnv: "ACME_API_KEY",
     })
+  })
+
+  test("accepts an explicit insecure-HTTP opt-in for a LAN endpoint", () => {
+    const config = genericConfig({
+      baseURL: "http://rel.local:8000/v1",
+      allowInsecureHTTP: true,
+    })
+    expect(config.systemOneProvider).toEqual({
+      providerID: "acme",
+      baseURL: "http://rel.local:8000",
+      allowInsecureHTTP: true,
+    })
+    expect(
+      resolveConfig({
+        model: genericModel,
+        systemOneProvider: { providerID: "acme", allowInsecureHTTP: "yes" },
+      }).systemOneProvider,
+    ).toBeUndefined()
+  })
+
+  test("routes an insecure-HTTP provider config through the resolver", async () => {
+    const config = genericConfig({ allowInsecureHTTP: true })
+    const calls: Array<{ url: string }> = []
+    const invoke = createSystemOneInvoker(
+      config,
+      async (url) => {
+        calls.push({ url: String(url) })
+        return Response.json(rawResponse("decision-1"))
+      },
+      async () => ({ apiKey: "synthetic-acme-key", baseURL: "http://rel.local:8000/v1" }),
+    )
+    await invoke(state(), new AbortController().signal)
+    expect(calls[0]?.url).toBe("http://rel.local:8000/v1/systemone")
   })
 
   test("rejects invalid generic provider configs", () => {

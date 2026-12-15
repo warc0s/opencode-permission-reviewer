@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to route any OpenCode provider through the typed System One API, resolving the
   API key and base URL from the provider config instead of a duplicate key.
   Optional `baseURL` and `apiKeyEnv` fallbacks are supported; `{env:VAR}` is
-  resolved defensively and `{file:...}` fails closed.
+  resolved defensively and `{file:...}` fails closed. `allowInsecureHTTP: true`
+  opts in to plain HTTP on a trusted non-loopback host.
 
 ## [2.5.5] - 2026-12-03
 

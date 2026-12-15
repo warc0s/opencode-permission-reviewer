@@ -16,6 +16,7 @@ function escalationConfig(config: ReviewerConfig): ReviewerConfig | undefined {
   if (!escalation) return
   const base = { ...config }
   delete base.escalationReviewer
+  delete base.systemOneProvider
   return {
     ...base,
     ...escalation,
@@ -28,7 +29,7 @@ export function createV1ReviewerBackend(
   log: (message: string, details?: unknown) => void,
   recordReviewerMs: (envelope: ReviewEnvelope, ms: number) => void,
 ): V1ReviewBackend {
-  if (!isSystemOneReviewerModel(config.model)) {
+  if (!isSystemOneReviewerModel(config.model, config.systemOneProvider)) {
     return new V1ReviewerBackend(ctx, config, log, recordReviewerMs)
   }
   const secondaryConfig = escalationConfig(config)
@@ -41,6 +42,7 @@ export function createV1ReviewerBackend(
     secondaryConfig?.model,
     undefined,
     recordReviewerMs,
+    ctx.resolveProviderCredentials,
   )
   return {
     owns: (sessionID) => secondary?.owns(sessionID) ?? false,

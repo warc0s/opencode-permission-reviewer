@@ -17,7 +17,7 @@ test("provider params cannot override instruction or tool boundary", () => {
   for (const key of ["messages", "tools", "model", "response_format", "api_key", "stream", "n"])
     assert.throws(() => validateModel({ ...model, parameters: { [key]: "x" } }), /Reserved/)
 })
-test("System One profile requires a Jev model and no chat-only options", () => {
+test("System One profile accepts generic model IDs and no chat-only options", () => {
   const systemOne = {
     id: "jev-private",
     model: "jev-1.13",
@@ -28,22 +28,46 @@ test("System One profile requires a Jev model and no chat-only options", () => {
   }
   assert.equal(validateModel(systemOne).transport, "system-one")
   assert.equal(validateModel({ ...systemOne, model: "typesafe/jev" }).model, "typesafe/jev")
-  assert.throws(() => validateModel({ ...systemOne, model: "other-model" }), /Jev/)
-  const liquid = { ...systemOne, model: "d1-ultra", endpoint: "https://api.liquid.ai/decisions" }
-  assert.equal(validateModel(liquid).model, "d1-ultra")
-  assert.equal(validateModel({ ...liquid, model: "d1" }).model, "d1")
-  // Liquid ids are only accepted at Liquid's own endpoint.
-  assert.throws(() => validateModel({ ...liquid, endpoint: "https://opencode.ai/zen" }), /Liquid/)
-  assert.throws(() => validateModel({ ...liquid, model: "d1-other" }), /Liquid/)
-  const baseten = {
-    ...systemOne,
-    model: "decision-models/baseten-mammoth-27b-latest",
-    endpoint: "https://inference.baseten.co",
-  }
-  assert.equal(validateModel(baseten).model, baseten.model)
-  // Baseten ids are only accepted at Baseten's own endpoint.
-  assert.throws(() => validateModel({ ...baseten, endpoint: "https://opencode.ai/zen" }), /Baseten/)
-  assert.throws(() => validateModel({ ...baseten, model: "decision-models/other" }), /Baseten/)
+  // Generic profiles accept any model ID at an HTTPS or loopback HTTP root.
+  assert.equal(validateModel({ ...systemOne, model: "other-model" }).model, "other-model")
+  assert.equal(
+    validateModel({
+      ...systemOne,
+      model: "d1-ultra",
+      endpoint: "https://api.liquid.ai/decisions",
+    }).model,
+    "d1-ultra",
+  )
+  assert.equal(
+    validateModel({
+      ...systemOne,
+      model: "decision-models/baseten-mammoth-27b-latest",
+      endpoint: "https://inference.baseten.co",
+    }).model,
+    "decision-models/baseten-mammoth-27b-latest",
+  )
+  // Built-in Liquid and Baseten IDs stay bound to their own endpoints.
+  assert.throws(
+    () => validateModel({ ...systemOne, model: "d1-ultra", endpoint: "https://opencode.ai/zen" }),
+    /Liquid/,
+  )
+  assert.throws(
+    () =>
+      validateModel({
+        ...systemOne,
+        model: "decision-models/baseten-mammoth-27b-latest",
+        endpoint: "https://opencode.ai/zen",
+      }),
+    /Baseten/,
+  )
+  assert.equal(
+    validateModel({ ...systemOne, endpoint: "http://localhost:8080" }).transport,
+    "system-one",
+  )
+  assert.throws(
+    () => validateModel({ ...systemOne, endpoint: "http://external.example.invalid" }),
+    /HTTPS/,
+  )
   assert.throws(() => validateModel({ ...systemOne, format: "text" }), /system_one/)
   assert.throws(() => validateModel({ ...systemOne, variant: "high" }), /reasoning variants/)
   assert.throws(() => validateModel({ ...systemOne, parameters: {} }), /parameters/)

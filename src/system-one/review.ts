@@ -7,6 +7,7 @@ import type {
 } from "@typesafe-ai/sdk"
 import type { ReviewDecision, ReviewExecutionResult, ReviewerConfig } from "../types.ts"
 import { enforceDecision } from "../decision.ts"
+import { splitModel } from "../config.ts"
 
 export const SYSTEM_ONE_SPEC_VERSION = "system-one-1"
 
@@ -241,13 +242,26 @@ export function parseSystemOneReview(
 ): ParsedSystemOneReview | undefined {
   if (typeof response !== "object" || response === null || Array.isArray(response)) return
   const raw = response as Record<string, unknown>
+  let providerID: string
+  let modelID: string
+  try {
+    ;({ providerID, modelID } = splitModel(config.model))
+  } catch {
+    return
+  }
+  // A configured generic provider echoes its own model ID; built-in Liquid and
+  // Baseten routes echo the configured model ID; Command Code echoes
+  // `typesafe/jev`. Other providers keep the Jev model-name check.
+  const generic = config.systemOneProvider?.providerID === providerID
+  const expectedModel =
+    providerID === "commandcode"
+      ? "typesafe/jev"
+      : providerID === "liquid-ai" || providerID === "baseten" || generic
+        ? modelID
+        : undefined
   if (
     typeof raw.model !== "string" ||
-    (config.model === "commandcode/typesafe/jev"
-      ? raw.model !== "typesafe/jev"
-      : config.model.startsWith("liquid-ai/") || config.model.startsWith("baseten/")
-        ? raw.model !== config.model.slice(config.model.indexOf("/") + 1)
-        : !/^jev(?:-|$)/.test(raw.model))
+    (expectedModel !== undefined ? raw.model !== expectedModel : !/^jev(?:-|$)/.test(raw.model))
   )
     return
   if (typeof raw.answers !== "object" || raw.answers === null || Array.isArray(raw.answers)) return

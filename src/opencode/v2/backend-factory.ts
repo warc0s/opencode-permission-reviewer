@@ -4,6 +4,7 @@ import type { ReviewAttempt } from "../../core/review-attempt.ts"
 import { isSystemOneReviewerModel } from "../../config.ts"
 import { SystemOneReviewerBackend } from "../../system-one/backend.ts"
 import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
+import { createV2ProviderCredentialResolver } from "./provider-credentials.ts"
 import { V2ReviewerBackend } from "./reviewer-backend.ts"
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]
@@ -24,6 +25,7 @@ function escalationConfig(config: ReviewerConfig): ReviewerConfig | undefined {
   if (!escalation) return
   const base = { ...config }
   delete base.escalationReviewer
+  delete base.systemOneProvider
   return {
     ...base,
     ...escalation,
@@ -31,10 +33,18 @@ function escalationConfig(config: ReviewerConfig): ReviewerConfig | undefined {
 }
 
 export function createV2ReviewerBackend(context: Context, config: ReviewerConfig): V2ReviewBackend {
-  if (!isSystemOneReviewerModel(config.model)) return new V2ReviewerBackend(context, config)
+  if (!isSystemOneReviewerModel(config.model, config.systemOneProvider))
+    return new V2ReviewerBackend(context, config)
   const secondaryConfig = escalationConfig(config)
   const secondary = secondaryConfig ? new V2ReviewerBackend(context, secondaryConfig) : undefined
-  const primary = new SystemOneReviewerBackend(config, undefined, secondaryConfig?.model)
+  const primary = new SystemOneReviewerBackend(
+    config,
+    undefined,
+    secondaryConfig?.model,
+    undefined,
+    undefined,
+    createV2ProviderCredentialResolver(context),
+  )
   return {
     owns: (sessionID) => secondary?.owns(sessionID) ?? false,
     review: (envelope, attempt, client) =>

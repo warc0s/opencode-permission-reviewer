@@ -12,6 +12,7 @@ export function probeCapabilities(client: unknown): OpenCodeCapabilities {
   const tui = (record.tui ?? {}) as Record<string, unknown>
   const permission = (record.permission ?? {}) as Record<string, unknown>
   const raw = (record._client ?? {}) as Record<string, unknown>
+  const config = (record.config ?? {}) as Record<string, unknown>
   // The v2-generation client exposes permission.reply and names its protected
   // transport `client` (not `_client`). The v1 server client handed to plugins
   // today has neither a permission namespace nor permission.reply.
@@ -36,5 +37,6 @@ export function probeCapabilities(client: unknown): OpenCodeCapabilities {
     // ruleset. Reported from the probe shape, not assumed.
     effectivePermissions: isV2Generation,
     tuiPublish: typeof tui.publish === "function",
+    providerCredentials: typeof config.providers === "function" || typeof config.get === "function",
   }
 }

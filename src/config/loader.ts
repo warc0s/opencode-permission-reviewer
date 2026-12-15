@@ -8,6 +8,9 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_RISK_POLICY,
   isValidEscalationReviewer,
+  isSystemOneReviewerModel,
+  resolveSystemOneProvider,
+  systemOneProviderIssue,
 } from "../config.ts"
 import type { PolicyRule, ReviewerConfig } from "../types.ts"
 import type { InlineOptionsTrust } from "./sources.ts"
@@ -153,6 +156,7 @@ const TRUST_BOUNDARY_KEYS = new Set([
   "auditPath",
   "model",
   "escalationReviewer",
+  "systemOneProvider",
   "policy",
   "repositoryTrust",
   "actorProfiles",
@@ -355,6 +359,40 @@ export function loadResolvedConfig(
   for (const [key, value] of Object.entries(inlineOptions ?? {})) {
     if (inlineTrust === "trusted" && !TRUST_BOUNDARY_KEYS.has(key)) out[key] = value
   }
+
+  // Post-merge fail-closed checks for the generic System One provider. The
+  // provider is a trusted destination decision: an invalid value degrades the
+  // config, and an escalationReviewer that is itself a System One model under
+  // the generic provider cannot be a reasoning reviewer, so it is dropped.
+  const mergedModel = typeof out.model === "string" ? out.model : DEFAULT_CONFIG.model
+  if (out.systemOneProvider !== undefined) {
+    const issue = systemOneProviderIssue(out.systemOneProvider, mergedModel)
+    if (issue !== undefined) {
+      degraded.push(`systemOneProvider is invalid and was ignored: ${issue}`)
+      delete out.systemOneProvider
+    }
+  }
+  const provider =
+    out.systemOneProvider === undefined
+      ? undefined
+      : resolveSystemOneProvider(out.systemOneProvider, mergedModel)
+  if (
+    provider !== undefined &&
+    typeof out.escalationReviewer === "object" &&
+    out.escalationReviewer !== null &&
+    !Array.isArray(out.escalationReviewer) &&
+    typeof (out.escalationReviewer as Record<string, unknown>).model === "string" &&
+    isSystemOneReviewerModel(
+      (out.escalationReviewer as Record<string, unknown>).model as string,
+      provider,
+    )
+  ) {
+    degraded.push(
+      "escalationReviewer is a System One model under the generic provider and was ignored",
+    )
+    delete out.escalationReviewer
+  }
+
   if (degraded.length > 0) out.configDegraded = degraded
   return resolveConfig(out)
 }
@@ -436,6 +474,7 @@ function mergeWithTrustBoundary(
   // silenced retention must not be selectable from a repository.
   delete clamped.model
   delete clamped.escalationReviewer
+  delete clamped.systemOneProvider
   delete clamped.policy
   delete clamped.variant
   delete clamped.outputFormat

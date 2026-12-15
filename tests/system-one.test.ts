@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { resolveConfig, isSystemOneReviewerModel } from "../src/config.ts"
+import {
+  resolveConfig,
+  isSystemOneReviewerModel,
+  normalizeSystemOneBaseURL,
+} from "../src/config.ts"
 import { ReviewAttempt } from "../src/core/review-attempt.ts"
-import { createSystemOneInvoker, SystemOneReviewerBackend } from "../src/system-one/backend.ts"
+import {
+  createSystemOneInvoker,
+  resolveConfigReference,
+  SystemOneReviewerBackend,
+} from "../src/system-one/backend.ts"
 import {
   enforceParsedSystemOneReview,
   enforceSystemOneDecision,
@@ -686,5 +694,308 @@ describe("System One reviewer", () => {
     expect(result.kind).toBe("escalate")
     expect(result.decisionSource).toBe("failure-safe")
     expect(escalations).toBe(0)
+  })
+})
+
+describe("generic System One provider", () => {
+  const genericModel = "acme/decision-1"
+
+  function genericConfig(overrides: Record<string, unknown> = {}) {
+    return resolveConfig({
+      model: genericModel,
+      systemOneProvider: { providerID: "acme", ...overrides },
+    })
+  }
+
+  function state() {
+    return {
+      trustedPolicy: { reviewer: "policy", tenant: "tenant" },
+      untrustedEvidence: "evidence",
+    }
+  }
+
+  function rawResponse(model: string) {
+    return { ...response(), model }
+  }
+
+  test("normalizes base URL roots", () => {
+    expect(normalizeSystemOneBaseURL("https://example.internal/api/v1/systemone")).toBe(
+      "https://example.internal/api",
+    )
+    expect(normalizeSystemOneBaseURL("https://example.internal/api/v1/systemone/")).toBe(
+      "https://example.internal/api",
+    )
+    expect(normalizeSystemOneBaseURL("https://example.internal/api/v1")).toBe(
+      "https://example.internal/api",
+    )
+    expect(normalizeSystemOneBaseURL("https://example.internal/api///")).toBe(
+      "https://example.internal/api",
+    )
+    expect(normalizeSystemOneBaseURL("https://example.internal/v1/systemone")).toBe(
+      "https://example.internal",
+    )
+    expect(normalizeSystemOneBaseURL("http://localhost:8080/api")).toBe("http://localhost:8080/api")
+    expect(normalizeSystemOneBaseURL("http://127.0.0.1/api")).toBe("http://127.0.0.1/api")
+    expect(normalizeSystemOneBaseURL("http://[::1]/api")).toBe("http://[::1]/api")
+    expect(normalizeSystemOneBaseURL("http://example.internal/api")).toBeUndefined()
+    expect(normalizeSystemOneBaseURL("https://user:pass@example.internal/api")).toBeUndefined()
+    expect(normalizeSystemOneBaseURL("https://example.internal/api?x=1")).toBeUndefined()
+    expect(normalizeSystemOneBaseURL("https://example.internal/api#frag")).toBeUndefined()
+    expect(normalizeSystemOneBaseURL("not a url")).toBeUndefined()
+  })
+
+  test("accepts a valid generic provider config", () => {
+    const config = genericConfig({
+      baseURL: "https://example.internal/api/v1/systemone",
+      apiKeyEnv: "ACME_API_KEY",
+    })
+    expect(config.systemOneProvider).toEqual({
+      providerID: "acme",
+      baseURL: "https://example.internal/api",
+      apiKeyEnv: "ACME_API_KEY",
+    })
+  })
+
+  test("rejects invalid generic provider configs", () => {
+    for (const provider of [
+      { providerID: "acme", baseURL: "http://example.internal/api" },
+      { providerID: "acme", baseURL: "https://user:pass@example.internal/api" },
+      { providerID: "acme", baseURL: "https://example.internal/api?x=1" },
+      { providerID: "acme", baseURL: "https://example.internal/api#frag" },
+      { providerID: "acme", apiKeyEnv: "1BAD" },
+      { providerID: "acme", apiKeyEnv: "OPENCODE_API_KEY" },
+      { providerID: "acme", extra: true },
+      { providerID: "other" },
+      { providerID: "acme/x" },
+      { providerID: "" },
+    ]) {
+      expect(
+        resolveConfig({ model: genericModel, systemOneProvider: provider }).systemOneProvider,
+      ).toBeUndefined()
+    }
+    expect(
+      resolveConfig({ model: genericModel, systemOneProvider: "acme" }).systemOneProvider,
+    ).toBeUndefined()
+    expect(
+      resolveConfig({ model: genericModel, systemOneProvider: ["acme"] }).systemOneProvider,
+    ).toBeUndefined()
+  })
+
+  test("selects a generic provider model only when configured", () => {
+    expect(isSystemOneReviewerModel(genericModel)).toBe(false)
+    expect(isSystemOneReviewerModel(genericModel, { providerID: "acme" })).toBe(true)
+    expect(isSystemOneReviewerModel(genericModel, { providerID: "other" })).toBe(false)
+    expect(isSystemOneReviewerModel("opencode/jev-1.13", { providerID: "acme" })).toBe(true)
+  })
+
+  test("routes a generic provider through the injected resolver", async () => {
+    const config = genericConfig()
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const invoke = createSystemOneInvoker(
+      config,
+      async (url, init) => {
+        calls.push({ url: String(url), init: init ?? {} })
+        return Response.json(rawResponse("decision-1"))
+      },
+      async () => ({ apiKey: "synthetic-acme-key", baseURL: "https://example.internal/api" }),
+    )
+    const raw = await invoke(state(), new AbortController().signal)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe("https://example.internal/api/v1/systemone")
+    expect(calls[0]?.init.method).toBe("POST")
+    expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe(
+      "Bearer synthetic-acme-key",
+    )
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      model: "decision-1",
+      state: state(),
+      questions: SYSTEM_ONE_QUESTIONS,
+    })
+    expect(parseSystemOneReview(raw, config)?.decision.outcome).toBe("allow")
+  })
+
+  test("baseURL override wins over the provider config base URL", async () => {
+    const config = genericConfig({ baseURL: "https://override.internal/api" })
+    const calls: Array<{ url: string }> = []
+    const invoke = createSystemOneInvoker(
+      config,
+      async (url) => {
+        calls.push({ url: String(url) })
+        return Response.json(rawResponse("decision-1"))
+      },
+      async () => ({ apiKey: "synthetic-acme-key", baseURL: "https://provider.internal/api" }),
+    )
+    await invoke(state(), new AbortController().signal)
+    expect(calls[0]?.url).toBe("https://override.internal/api/v1/systemone")
+  })
+
+  test("falls back to apiKeyEnv when the resolver has no apiKey", async () => {
+    const previous = process.env.ACME_API_KEY
+    process.env.ACME_API_KEY = "env-acme-key"
+    try {
+      const config = genericConfig({ apiKeyEnv: "ACME_API_KEY" })
+      const calls: Array<{ init: RequestInit }> = []
+      const invoke = createSystemOneInvoker(
+        config,
+        async (_url, init) => {
+          calls.push({ init: init ?? {} })
+          return Response.json(rawResponse("decision-1"))
+        },
+        async () => ({ baseURL: "https://example.internal/api" }),
+      )
+      await invoke(state(), new AbortController().signal)
+      expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer env-acme-key")
+    } finally {
+      if (previous === undefined) delete process.env.ACME_API_KEY
+      else process.env.ACME_API_KEY = previous
+    }
+  })
+
+  test("rejects when neither the resolver nor apiKeyEnv supplies a key", async () => {
+    const config = genericConfig()
+    const invoke = createSystemOneInvoker(
+      config,
+      async () => Response.json(rawResponse("decision-1")),
+      async () => ({ baseURL: "https://example.internal/api" }),
+    )
+    await expect(invoke(state(), new AbortController().signal)).rejects.toThrow(
+      /Missing credentials/,
+    )
+  })
+
+  test("a generic provider without a resolver uses apiKeyEnv and baseURL", async () => {
+    const previous = process.env.ACME_API_KEY
+    process.env.ACME_API_KEY = "env-acme-key"
+    try {
+      const config = genericConfig({
+        apiKeyEnv: "ACME_API_KEY",
+        baseURL: "https://example.internal/api",
+      })
+      const calls: Array<{ url: string; init: RequestInit }> = []
+      const invoke = createSystemOneInvoker(config, async (url, init) => {
+        calls.push({ url: String(url), init: init ?? {} })
+        return Response.json(rawResponse("decision-1"))
+      })
+      await invoke(state(), new AbortController().signal)
+      expect(calls[0]?.url).toBe("https://example.internal/api/v1/systemone")
+      expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer env-acme-key")
+    } finally {
+      if (previous === undefined) delete process.env.ACME_API_KEY
+      else process.env.ACME_API_KEY = previous
+    }
+  })
+
+  test("a generic provider without a resolver and no apiKeyEnv rejects", () => {
+    const config = genericConfig({ baseURL: "https://example.internal/api" })
+    expect(() => createSystemOneInvoker(config)).toThrow(/Missing apiKeyEnv/)
+  })
+
+  test("a generic provider without a resolver and no baseURL rejects", () => {
+    const config = genericConfig({ apiKeyEnv: "ACME_API_KEY" })
+    expect(() => createSystemOneInvoker(config)).toThrow(/Missing baseURL/)
+  })
+
+  test("rejects when no base URL is available", async () => {
+    const config = genericConfig()
+    const invoke = createSystemOneInvoker(
+      config,
+      async () => Response.json(rawResponse("decision-1")),
+      async () => ({ apiKey: "synthetic-acme-key" }),
+    )
+    await expect(invoke(state(), new AbortController().signal)).rejects.toThrow(/Missing base URL/)
+  })
+
+  test("resolves an exact {env:VAR} credential reference", async () => {
+    const previous = process.env.ACME_REAL_KEY
+    process.env.ACME_REAL_KEY = "real-acme-key"
+    try {
+      const config = genericConfig()
+      const calls: Array<{ init: RequestInit }> = []
+      const invoke = createSystemOneInvoker(
+        config,
+        async (_url, init) => {
+          calls.push({ init: init ?? {} })
+          return Response.json(rawResponse("decision-1"))
+        },
+        async () => ({
+          apiKey: "{env:ACME_REAL_KEY}",
+          baseURL: "https://example.internal/api",
+        }),
+      )
+      await invoke(state(), new AbortController().signal)
+      expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer real-acme-key")
+    } finally {
+      if (previous === undefined) delete process.env.ACME_REAL_KEY
+      else process.env.ACME_REAL_KEY = previous
+    }
+  })
+
+  test("fails closed on {file:...} credential references", () => {
+    expect(resolveConfigReference("{file:/tmp/key}")).toBeUndefined()
+    expect(resolveConfigReference("{env:ACME_KEY}-suffix")).toBeUndefined()
+    expect(resolveConfigReference("  literal-key  ")).toBe("literal-key")
+    expect(resolveConfigReference("")).toBeUndefined()
+  })
+
+  test("rejects a wrong model echo from a generic provider", () => {
+    const config = genericConfig()
+    expect(parseSystemOneReview(rawResponse("decision-1"), config)?.decision.outcome).toBe("allow")
+    expect(parseSystemOneReview(rawResponse("decision-2"), config)).toBeUndefined()
+    expect(parseSystemOneReview(rawResponse("jev-1.13"), config)).toBeUndefined()
+  })
+
+  test("a builtin provider with generic config uses the resolver", async () => {
+    const config = resolveConfig({
+      model: "opencode/jev-1.13",
+      systemOneProvider: { providerID: "opencode" },
+    })
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const invoke = createSystemOneInvoker(
+      config,
+      async (url, init) => {
+        calls.push({ url: String(url), init: init ?? {} })
+        return Response.json(rawResponse("jev-1.13"))
+      },
+      async () => ({ apiKey: "synthetic-opencode-key", baseURL: "https://zen.internal/api" }),
+    )
+    await invoke(state(), new AbortController().signal)
+    expect(calls[0]?.url).toBe("https://zen.internal/api/v1/systemone")
+    expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe(
+      "Bearer synthetic-opencode-key",
+    )
+  })
+
+  test("a builtin provider without generic config keeps its env key and endpoint", async () => {
+    const previous = process.env.OPENCODE_API_KEY
+    process.env.OPENCODE_API_KEY = "synthetic-opencode-key"
+    try {
+      const config = resolveConfig({ model: "opencode/jev-1.13" })
+      const calls: Array<{ url: string; init: RequestInit }> = []
+      const invoke = createSystemOneInvoker(config, async (url, init) => {
+        calls.push({ url: String(url), init: init ?? {} })
+        return Response.json(rawResponse("jev-1.13"))
+      })
+      await invoke(state(), new AbortController().signal)
+      expect(calls[0]?.url).toBe("https://opencode.ai/zen/v1/systemone")
+      expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe(
+        "Bearer synthetic-opencode-key",
+      )
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODE_API_KEY
+      else process.env.OPENCODE_API_KEY = previous
+    }
+  })
+
+  test("an unknown provider rejects and never borrows TYPESAFE_API_KEY", () => {
+    const previous = process.env.TYPESAFE_API_KEY
+    process.env.TYPESAFE_API_KEY = "synthetic-typesafe-key"
+    try {
+      expect(() => createSystemOneInvoker(resolveConfig({ model: "unknown/decision-1" }))).toThrow(
+        /Unsupported System One provider "unknown"/,
+      )
+    } finally {
+      if (previous === undefined) delete process.env.TYPESAFE_API_KEY
+      else process.env.TYPESAFE_API_KEY = previous
+    }
   })
 })

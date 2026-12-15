@@ -8,6 +8,7 @@ import type {
   RepositoryTrust,
   ReviewerConfig,
   EscalationReviewerConfig,
+  SystemOneProviderConfig,
   UserAuthorization,
 } from "./types.ts"
 
@@ -58,6 +59,120 @@ export const DEFAULT_CONFIG: ReviewerConfig = {
 /** Total deadline for a review, shared by the server and TUI watchdog. */
 export function reviewBudgetMs(config: ReviewerConfig): number {
   return config.reviewBudgetMs ?? config.timeoutMs * 2 + 60_000
+}
+
+/** Built-in System One providers: the environment variable each reads its key
+ *  from. Providers absent from this map are not recognized as built-in System
+ *  One routes and must configure `systemOneProvider`. */
+export const SYSTEM_ONE_BUILTIN_KEY_ENV: Readonly<Record<string, string>> = {
+  opencode: "OPENCODE_API_KEY",
+  "typesafe-ai": "TYPESAFE_API_KEY",
+  commandcode: "CMD_API_KEY",
+  "liquid-ai": "LIQUID_API_KEY",
+  baseten: "BASETEN_API_KEY",
+}
+
+/** Built-in System One providers: their fixed API roots. `typesafe-ai` is
+ *  omitted because the SDK default (and `TYPESAFE_BASE_URL`) applies. */
+export const SYSTEM_ONE_BUILTIN_BASE_URL: Readonly<Record<string, string>> = {
+  opencode: "https://opencode.ai/zen",
+  commandcode: "https://api.commandcode.ai/provider",
+  "liquid-ai": "https://api.liquid.ai/decisions",
+  baseten: "https://inference.baseten.co",
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"])
+
+/** Normalize a System One base URL to an origin+path root. Rejects credentials,
+ *  query strings, fragments, and non-HTTPS URLs (loopback HTTP is allowed for
+ *  local servers). Strips a trailing `/v1/systemone`, then `/v1`, then slashes so
+ *  an operator may paste the full endpoint. Returns `undefined` when invalid. */
+export function normalizeSystemOneBaseURL(raw: string): string | undefined {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return undefined
+  }
+  if (url.username.length > 0 || url.password.length > 0) return undefined
+  if (url.search.length > 0 || url.hash.length > 0) return undefined
+  if (url.protocol !== "https:") {
+    if (url.protocol !== "http:" || !LOOPBACK_HOSTS.has(url.hostname)) return undefined
+  }
+  let path = url.pathname.replace(/\/+$/, "")
+  if (path.endsWith("/v1/systemone")) path = path.slice(0, -"/v1/systemone".length)
+  if (path.endsWith("/v1")) path = path.slice(0, -"/v1".length)
+  path = path.replace(/\/+$/, "")
+  return url.origin + path
+}
+
+/** Validate a `systemOneProvider` value against the reviewer model. Returns an
+ *  error message when invalid, `undefined` when absent or valid. */
+export function systemOneProviderIssue(value: unknown, model: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return "systemOneProvider must be an object"
+  }
+  const source = value as Record<string, unknown>
+  const known = new Set(["providerID", "baseURL", "apiKeyEnv"])
+  for (const key of Object.keys(source)) {
+    if (!known.has(key)) return `systemOneProvider has unknown key "${key}"`
+  }
+  const providerID = source.providerID
+  if (typeof providerID !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(providerID)) {
+    return "systemOneProvider.providerID must be a provider id (letters, digits, '.', '_', '-')"
+  }
+  if (providerID.includes("/")) return "systemOneProvider.providerID must not contain '/'"
+  let modelProvider: string
+  try {
+    modelProvider = splitModel(model).providerID
+  } catch {
+    return `reviewer model "${model}" is invalid`
+  }
+  if (providerID !== modelProvider) {
+    return `systemOneProvider.providerID "${providerID}" does not match the reviewer model provider "${modelProvider}"`
+  }
+  if (source.baseURL !== undefined) {
+    if (
+      typeof source.baseURL !== "string" ||
+      normalizeSystemOneBaseURL(source.baseURL) === undefined
+    ) {
+      return "systemOneProvider.baseURL must be a valid HTTPS (or loopback HTTP) URL without credentials, query, or fragment"
+    }
+  }
+  if (source.apiKeyEnv !== undefined) {
+    if (
+      typeof source.apiKeyEnv !== "string" ||
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(source.apiKeyEnv)
+    ) {
+      return "systemOneProvider.apiKeyEnv must name an environment variable"
+    }
+    for (const [builtinProvider, env] of Object.entries(SYSTEM_ONE_BUILTIN_KEY_ENV)) {
+      if (builtinProvider !== providerID && env === source.apiKeyEnv) {
+        return `systemOneProvider.apiKeyEnv "${source.apiKeyEnv}" names another built-in provider's key`
+      }
+    }
+  }
+  return undefined
+}
+
+/** Normalize a validated `systemOneProvider` value, or `undefined` when absent
+ *  or invalid. */
+export function resolveSystemOneProvider(
+  value: unknown,
+  model: string,
+): SystemOneProviderConfig | undefined {
+  if (value === undefined || systemOneProviderIssue(value, model) !== undefined) return undefined
+  const source = value as Record<string, unknown>
+  const providerID = source.providerID as string
+  const baseURL =
+    typeof source.baseURL === "string" ? normalizeSystemOneBaseURL(source.baseURL) : undefined
+  const apiKeyEnv = typeof source.apiKeyEnv === "string" ? source.apiKeyEnv : undefined
+  return {
+    providerID,
+    ...(baseURL === undefined ? {} : { baseURL }),
+    ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
+  }
 }
 
 function boundedInteger(value: unknown, fallback: number, min: number, max: number): number {
@@ -308,7 +423,8 @@ export function resolveConfig(options: Record<string, unknown> | undefined): Rev
       ? source.variant
       : DEFAULT_CONFIG.variant
   const outputFormat = source.outputFormat === "text" ? "text" : "json_schema"
-  const escalationReviewer = resolveEscalationReviewer(source.escalationReviewer)
+  const systemOneProvider = resolveSystemOneProvider(source.systemOneProvider, model)
+  const escalationReviewer = resolveEscalationReviewer(source.escalationReviewer, systemOneProvider)
   const policy =
     typeof source.policy === "string" && source.policy.trim().length > 0
       ? source.policy.trim()
@@ -323,6 +439,7 @@ export function resolveConfig(options: Record<string, unknown> | undefined): Rev
     variant,
     outputFormat,
     ...(escalationReviewer === undefined ? {} : { escalationReviewer }),
+    ...(systemOneProvider === undefined ? {} : { systemOneProvider }),
     timeoutMs: boundedInteger(source.timeoutMs, DEFAULT_CONFIG.timeoutMs, 5_000, 600_000),
     ...(source.reviewBudgetMs === undefined
       ? {}
@@ -407,13 +524,16 @@ export function resolveConfig(options: Record<string, unknown> | undefined): Rev
   }
 }
 
-function resolveEscalationReviewer(value: unknown): EscalationReviewerConfig | undefined {
+function resolveEscalationReviewer(
+  value: unknown,
+  provider?: SystemOneProviderConfig,
+): EscalationReviewerConfig | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return
   const source = value as Record<string, unknown>
   if (
     typeof source.model !== "string" ||
     !source.model.includes("/") ||
-    isSystemOneReviewerModel(source.model)
+    isSystemOneReviewerModel(source.model, provider)
   )
     return
   return {
@@ -427,13 +547,16 @@ function resolveEscalationReviewer(value: unknown): EscalationReviewerConfig | u
   }
 }
 
-export function isValidEscalationReviewer(value: unknown): boolean {
+export function isValidEscalationReviewer(
+  value: unknown,
+  provider?: SystemOneProviderConfig,
+): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const source = value as Record<string, unknown>
   if (
     typeof source.model !== "string" ||
     !source.model.includes("/") ||
-    isSystemOneReviewerModel(source.model)
+    isSystemOneReviewerModel(source.model, provider)
   )
     return false
   if (source.variant !== undefined && (typeof source.variant !== "string" || !source.variant))
@@ -463,13 +586,19 @@ export function splitModel(model: string): { providerID: string; modelID: string
   }
 }
 
-export function isSystemOneReviewerModel(model: string): boolean {
+export function isSystemOneReviewerModel(
+  model: string,
+  provider?: SystemOneProviderConfig,
+): boolean {
   let parsed: { providerID: string; modelID: string }
   try {
     parsed = splitModel(model)
   } catch {
     return false
   }
+  // A configured generic provider routes every model under its provider ID
+  // through the typed System One API.
+  if (provider !== undefined && parsed.providerID === provider.providerID) return true
   // Jev, Liquid d1, and Baseten's decision models use the typed System One API
   // rather than a chat-session transport.
   return (

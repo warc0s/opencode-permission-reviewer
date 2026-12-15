@@ -33,6 +33,9 @@ export interface OpenCodeCapabilities {
   effectivePermissions: boolean
   /** `client.tui.publish` is available for status broadcasting. */
   tuiPublish: boolean
+  /** Provider/config surfaces are available to resolve generic System One
+   *  credentials. Diagnostic only: absence falls back to `apiKeyEnv`. */
+  providerCredentials: boolean
 }
 
 /** Flat reply input. The transport maps it back onto the SDK wire shape. */

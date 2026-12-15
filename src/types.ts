@@ -126,6 +126,31 @@ export interface EscalationReviewerConfig {
   timeoutMs: number
 }
 
+/** Generic System One endpoint configuration. Credentials and base URL resolve
+ *  from the OpenCode provider config for `providerID`; `baseURL` and
+ *  `apiKeyEnv` are optional fallbacks used only when the provider config does
+ *  not supply them. */
+export interface SystemOneProviderConfig {
+  /** OpenCode provider ID; must match the `model` provider prefix. */
+  providerID: string
+  /** Optional base URL override, normalized to an HTTPS (or loopback HTTP) root. */
+  baseURL?: string
+  /** Optional environment-variable fallback for the API key. */
+  apiKeyEnv?: string
+}
+
+/** Credentials resolved for a provider from the host's provider config. */
+export interface ProviderCredentials {
+  apiKey?: string
+  baseURL?: string
+}
+
+/** Resolve a provider's credentials from the host. Returns `undefined` when the
+ *  provider is unknown or its config exposes no usable credentials. */
+export type ProviderCredentialResolver = (
+  providerID: string,
+) => Promise<ProviderCredentials | undefined>
+
 export interface ReviewerConfig {
   model: string
   variant: string
@@ -136,6 +161,9 @@ export interface ReviewerConfig {
   /** Optional reasoning reviewer for valid System One decisions that remain
    *  uncertain or conflict with deterministic review gates. */
   escalationReviewer?: EscalationReviewerConfig
+  /** Generic System One endpoint: credentials and base URL resolve from the
+   *  OpenCode provider config for `providerID`. */
+  systemOneProvider?: SystemOneProviderConfig
   /** Calibrated outcome-confidence floor for System One decisions. */
   systemOneConfidenceThreshold: number
   /** Minimum combined non-escalate probability for routing an explicit

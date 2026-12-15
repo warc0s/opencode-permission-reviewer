@@ -294,6 +294,15 @@ async function runDoctor(argv: string[]): Promise<number> {
       repositoryTrust: config.repositoryTrust,
       policyRuleCount: config.policyRules.length,
       effectivePolicyHash: effectiveHash,
+      ...(config.systemOneProvider === undefined
+        ? {}
+        : {
+            systemOneProvider: {
+              providerID: config.systemOneProvider.providerID,
+              baseURL: config.systemOneProvider.baseURL !== undefined,
+              apiKeyEnv: config.systemOneProvider.apiKeyEnv !== undefined,
+            },
+          }),
     },
     audit: {
       path: auditPath,
@@ -316,6 +325,11 @@ async function runDoctor(argv: string[]): Promise<number> {
   console.error(`  global:     ${fmtSource(sources.global)}`)
   console.error(`  project:    ${fmtSource(sources.project)}`)
   console.error(`  model:      ${report.config.model}`)
+  if (report.config.systemOneProvider !== undefined) {
+    console.error(
+      `  systemOne:  provider=${report.config.systemOneProvider.providerID} baseURL=${report.config.systemOneProvider.baseURL ? "set" : "unset"} apiKeyEnv=${report.config.systemOneProvider.apiKeyEnv ? "set" : "unset"}`,
+    )
+  }
   // The mode gates declarative rules only; the reviewer still auto-allows or denies.
   const modeNote =
     report.config.enforcementMode === "observe"

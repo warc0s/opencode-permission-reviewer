@@ -12,6 +12,7 @@ const RAW_CAPS: OpenCodeCapabilities = {
   assistantModeMetadata: false,
   effectivePermissions: false,
   tuiPublish: true,
+  providerCredentials: false,
 }
 
 function recordingTransport(): RawTransport & { calls: unknown[] } {

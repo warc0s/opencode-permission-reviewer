@@ -1,4 +1,4 @@
-import type { ReviewAuditRecord } from "../types.ts"
+import type { ProviderCredentialResolver, ReviewAuditRecord } from "../types.ts"
 import type { OpenCodeCapabilities } from "./adapter.ts"
 import type { ReviewUiStatus } from "../ui-protocol.ts"
 
@@ -28,6 +28,12 @@ export interface OpenCodeClientLike {
   mcp?: {
     status(options?: unknown): Promise<ClientResponse<Record<string, unknown>>>
   }
+  /** Provider/config surfaces used to resolve generic System One credentials.
+   *  Optional: a host without them falls back to `apiKeyEnv` or fails closed. */
+  config?: {
+    get?(options?: unknown): Promise<ClientResponse<unknown>>
+    providers?(options?: unknown): Promise<ClientResponse<unknown>>
+  }
 }
 
 export interface RuntimeContext {
@@ -39,6 +45,9 @@ export interface RuntimeContext {
   permissionReply(options: unknown): Promise<ClientResponse<unknown>>
   publishUiStatus?(status: ReviewUiStatus): Promise<ClientResponse<unknown>>
   writeAudit?(record: ReviewAuditRecord): Promise<void>
+  /** Resolve a provider's credentials from the host provider config. Optional:
+   *  absent hosts fall back to `apiKeyEnv` or fail closed. */
+  resolveProviderCredentials?: ProviderCredentialResolver
   directory: string
   worktree: string
   /** Where reviewer sessions run when isolation is available: a directory

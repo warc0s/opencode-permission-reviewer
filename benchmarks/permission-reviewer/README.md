@@ -103,6 +103,12 @@ elephant-1, use the [Baseten profile](./examples/models.system-one-baseten.examp
 with `BASETEN_API_KEY`. These model IDs are accepted only with their provider's
 own endpoint.
 
+For a generic self-hosted System One endpoint, copy the [generic
+profile](./examples/models.system-one-generic.example.json), set its `model`,
+`endpoint`, and `apiKeyEnv`, and use the same settings. The endpoint may be
+HTTPS or loopback HTTP, and the model ID is not restricted to the built-in Jev,
+Liquid, or Baseten IDs.
+
 After the complete Jev run, evaluate a reasoning model only on Jev's valid
 difficult decisions with the recorded subset selector:
 

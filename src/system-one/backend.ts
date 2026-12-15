@@ -5,8 +5,18 @@ import { applyEscalationDisposition } from "../escalation.ts"
 import { formatFailureReason } from "../failure-reason.ts"
 import { DEFAULT_TENANT_POLICY, REVIEWER_SYSTEM_PROMPT } from "../policy.ts"
 import { redactSecrets } from "../redact.ts"
-import { splitModel } from "../config.ts"
-import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../types.ts"
+import {
+  normalizeSystemOneBaseURL,
+  splitModel,
+  SYSTEM_ONE_BUILTIN_BASE_URL,
+  SYSTEM_ONE_BUILTIN_KEY_ENV,
+} from "../config.ts"
+import type {
+  ProviderCredentialResolver,
+  ReviewEnvelope,
+  ReviewExecutionResult,
+  ReviewerConfig,
+} from "../types.ts"
 import {
   enforceParsedSystemOneReview,
   parseSystemOneReview,
@@ -45,56 +55,134 @@ function reconcileReasoningEscalation(result: ReviewExecutionResult): ReviewExec
   }
 }
 
+/** Resolve a config reference defensively. OpenCode substitutes `{env:VAR}` at
+ *  load, but an unsubstituted exact reference is resolved here from the process
+ *  environment. `{file:...}` and any other interpolation fail closed. */
+export function resolveConfigReference(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return undefined
+  const envMatch = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(trimmed)
+  const envName = envMatch?.[1]
+  if (envName !== undefined) {
+    const resolved = process.env[envName]?.trim()
+    return resolved !== undefined && resolved.length > 0 ? resolved : undefined
+  }
+  if (trimmed.includes("{env:") || trimmed.includes("{file:")) return undefined
+  return trimmed
+}
+
 export function createSystemOneInvoker(
   config: ReviewerConfig,
   fetchImpl?: TypeSafeClient["fetch"],
+  resolveCredentials?: ProviderCredentialResolver,
 ): SystemOneInvoke {
   const { providerID, modelID } = splitModel(config.model)
-  const keyName =
-    providerID === "opencode"
-      ? "OPENCODE_API_KEY"
-      : providerID === "commandcode"
-        ? "CMD_API_KEY"
-        : providerID === "liquid-ai"
-          ? "LIQUID_API_KEY"
-          : providerID === "baseten"
-            ? "BASETEN_API_KEY"
-            : "TYPESAFE_API_KEY"
-  const apiKey = process.env[keyName]?.trim()
-  if (!apiKey) throw new Error(`Missing ${keyName} for System One reviewer ${config.model}`)
-  // Other providers also read LIQUID_API_KEY; never send a foreign key to Liquid AI.
-  // The full shape check also keeps a malformed key out of transport errors,
-  // which can echo the Authorization header.
-  if (providerID === "liquid-ai" && !/^liquid_[A-Za-z0-9]{32,}$/.test(apiKey)) {
-    throw new Error(`LIQUID_API_KEY is not a Liquid AI key (expected the "liquid_" prefix)`)
+  const generic =
+    config.systemOneProvider?.providerID === providerID ? config.systemOneProvider : undefined
+  const builtinKeyEnv = SYSTEM_ONE_BUILTIN_KEY_ENV[providerID]
+  const builtinBaseURL = SYSTEM_ONE_BUILTIN_BASE_URL[providerID]
+  if (generic === undefined && builtinKeyEnv === undefined) {
+    throw new Error(`Unsupported System One provider "${providerID}" for reviewer ${config.model}`)
   }
-  const client = new TypeSafeClient({
-    apiKey,
-    ...(providerID === "opencode"
-      ? { baseURL: "https://opencode.ai/zen" }
-      : providerID === "commandcode"
-        ? { baseURL: "https://api.commandcode.ai/provider" }
-        : providerID === "liquid-ai"
-          ? { baseURL: "https://api.liquid.ai/decisions" }
-          : providerID === "baseten"
-            ? { baseURL: "https://inference.baseten.co" }
-            : {}),
-    defaultModel: modelID,
-    logLevel: "off",
-    timeout: config.timeoutMs,
-    retry: SYSTEM_ONE_RETRY,
-    ...(fetchImpl ? { fetch: fetchImpl } : {}),
-  })
-  return async (state, signal) => {
-    const deadline = AbortSignal.timeout(config.timeoutMs)
-    const boundedSignal = AbortSignal.any([signal, deadline])
-    const { data } = await client
-      .systemOne(
-        { model: modelID, state, questions: SYSTEM_ONE_QUESTIONS },
-        { signal: boundedSignal, timeout: config.timeoutMs },
+
+  const buildClient = (apiKey: string, baseURL: string | undefined): TypeSafeClient => {
+    // Other providers also read LIQUID_API_KEY; never send a foreign key to
+    // Liquid AI. The full shape check also keeps a malformed key out of
+    // transport errors, which can echo the Authorization header.
+    if (providerID === "liquid-ai" && !/^liquid_[A-Za-z0-9]{32,}$/.test(apiKey)) {
+      throw new Error(`LIQUID_API_KEY is not a Liquid AI key (expected the "liquid_" prefix)`)
+    }
+    return new TypeSafeClient({
+      apiKey,
+      ...(baseURL === undefined ? {} : { baseURL }),
+      defaultModel: modelID,
+      logLevel: "off",
+      timeout: config.timeoutMs,
+      retry: SYSTEM_ONE_RETRY,
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    })
+  }
+
+  const invokeWith =
+    (client: TypeSafeClient): SystemOneInvoke =>
+    async (state, signal) => {
+      const deadline = AbortSignal.timeout(config.timeoutMs)
+      const boundedSignal = AbortSignal.any([signal, deadline])
+      const { data } = await client
+        .systemOne(
+          { model: modelID, state, questions: SYSTEM_ONE_QUESTIONS },
+          { signal: boundedSignal, timeout: config.timeoutMs },
+        )
+        .withResponse()
+      return data
+    }
+
+  // Static path: a built-in provider, or a generic provider with no credential
+  // resolver. The generic provider uses `apiKeyEnv`/`baseURL` and fails closed
+  // when either is missing.
+  if (generic === undefined || resolveCredentials === undefined) {
+    let apiKey: string | undefined
+    let baseURL: string | undefined
+    if (generic !== undefined) {
+      apiKey = resolveConfigReference(
+        generic.apiKeyEnv === undefined ? undefined : process.env[generic.apiKeyEnv],
       )
-      .withResponse()
-    return data
+      baseURL = generic.baseURL
+      if (baseURL === undefined) {
+        throw new Error(
+          `Missing baseURL for System One provider "${providerID}" (reviewer ${config.model})`,
+        )
+      }
+    } else {
+      apiKey = process.env[builtinKeyEnv!]?.trim()
+      baseURL = builtinBaseURL
+    }
+    if (!apiKey) {
+      throw new Error(
+        generic !== undefined
+          ? `Missing apiKeyEnv for System One provider "${providerID}" (reviewer ${config.model})`
+          : `Missing ${builtinKeyEnv} for System One reviewer ${config.model}`,
+      )
+    }
+    return invokeWith(buildClient(apiKey, baseURL))
+  }
+
+  // Async generic path: resolve credentials per review from the host provider
+  // config, falling back to `apiKeyEnv`. Cache the client by (apiKey, baseURL).
+  let cachedClient: TypeSafeClient | undefined
+  let cachedKey: string | undefined
+  let cachedBaseURL: string | undefined
+  return async (state, signal) => {
+    const credentials = await resolveCredentials(providerID)
+    const apiKey =
+      resolveConfigReference(credentials?.apiKey) ??
+      resolveConfigReference(
+        generic.apiKeyEnv === undefined ? undefined : process.env[generic.apiKeyEnv],
+      )
+    if (!apiKey) {
+      throw new Error(
+        `Missing credentials for System One provider "${providerID}" (reviewer ${config.model})`,
+      )
+    }
+    const rawBaseURL = resolveConfigReference(generic.baseURL ?? credentials?.baseURL)
+    if (rawBaseURL === undefined) {
+      throw new Error(
+        `Missing base URL for System One provider "${providerID}" (reviewer ${config.model})`,
+      )
+    }
+    const baseURL = normalizeSystemOneBaseURL(rawBaseURL)
+    if (baseURL === undefined) {
+      throw new Error(
+        `Invalid base URL for System One provider "${providerID}" (reviewer ${config.model})`,
+      )
+    }
+    if (cachedClient === undefined || cachedKey !== apiKey || cachedBaseURL !== baseURL) {
+      cachedClient = buildClient(apiKey, baseURL)
+      cachedKey = apiKey
+      cachedBaseURL = baseURL
+    }
+    return invokeWith(cachedClient)(state, signal)
   }
 }
 
@@ -108,6 +196,7 @@ export class SystemOneReviewerBackend {
     private readonly escalationModel?: string,
     private readonly invoke?: SystemOneInvoke,
     private readonly recordReviewerMs?: (envelope: ReviewEnvelope, ms: number) => void,
+    private readonly resolveCredentials?: ProviderCredentialResolver,
   ) {}
 
   owns(): boolean {
@@ -146,7 +235,10 @@ export class SystemOneReviewerBackend {
         untrustedEvidence: evidence.text,
       }
       const response = await attempt.wait(
-        (this.invoke ?? createSystemOneInvoker(this.config))(state, attempt.signal),
+        (this.invoke ?? createSystemOneInvoker(this.config, undefined, this.resolveCredentials))(
+          state,
+          attempt.signal,
+        ),
       )
       const parsed = parseSystemOneReview(response, this.config)
       if (!parsed) {

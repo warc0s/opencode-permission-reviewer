@@ -186,10 +186,12 @@ comparing first-shot decision quality.
 `system-one` sends the plugin's trusted policy and untrusted evidence as typed
 state with a fixed set of choice and probability questions. It uses the small
 official TypeSafe AI SDK and never creates a chat session or exposes tools. The
-model configuration must use `format: "system_one"`, a Jev model ID, an HTTPS
+model configuration must use `format: "system_one"`, an HTTPS (or loopback HTTP)
 API root, and an environment-variable name for the credential. Variants and
 chat completion parameters are rejected because this API has no reasoning
-effort control.
+effort control. A generic self-hosted profile accepts any model ID; the built-in
+Jev, Liquid, and Baseten profiles keep their provider-specific endpoints and
+model IDs.
 
 The runtime and benchmark share the same response parser and deterministic
 reconciliation rules. A complete typed response may still be marked difficult

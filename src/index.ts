@@ -16,6 +16,10 @@ export const server: Plugin = async (input, options) => {
   // policy, but only the dedicated global file may select the reviewer or
   // relax trusted restrictions.
   const config = loadResolvedConfig(options, input.directory, "unknown")
+  // The V1 `config` hook receives the resolved host config; capture it so the
+  // generic System One credential resolver can read provider options when the
+  // client's config surfaces are unavailable.
+  const capturedConfig: { value?: unknown } = {}
   const debugLogger = (message: string, details?: unknown) => {
     console.error(`[opencode-permission-reviewer] ${message}`, details ?? "")
   }
@@ -54,6 +58,7 @@ export const server: Plugin = async (input, options) => {
         worktree: input.worktree,
       },
       logger,
+      () => capturedConfig.value,
     ),
     ...(writeAudit === undefined ? {} : { writeAudit }),
   }
@@ -70,6 +75,11 @@ export const server: Plugin = async (input, options) => {
       const request = extractPermissionRequest(event)
       if (!request) return
       runtime.handle(request)
+    },
+    // Capture the resolved host config for generic System One credential
+    // resolution. The hook is additive and does not change host behavior.
+    config: async (hostConfig) => {
+      capturedConfig.value = hostConfig
     },
     // Approvals no longer annotate tool results. `annotateToolResult` remains
     // exported as a deprecated no-op for external callers; the host hook is

@@ -481,4 +481,152 @@ describe("config loader — trust boundary", () => {
       rmSync(dir, { recursive: true })
     }
   })
+
+  test("global generic provider config is normalized", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    try {
+      writeFileSync(
+        globalPath,
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: {
+            providerID: "acme",
+            baseURL: "https://example.internal/api/v1/systemone",
+            apiKeyEnv: "ACME_API_KEY",
+          },
+        }),
+      )
+      setGlobalConfigPathForTests(globalPath)
+      const loaded = loadResolvedConfig(undefined, dir)
+      expect(loaded.model).toBe("acme/decision-1")
+      expect(loaded.systemOneProvider).toEqual({
+        providerID: "acme",
+        baseURL: "https://example.internal/api",
+        apiKeyEnv: "ACME_API_KEY",
+      })
+      expect(loaded.configDegraded).toBeUndefined()
+    } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  test("project config cannot install a generic provider", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    try {
+      mkdirSync(join(dir, ".opencode"), { recursive: true })
+      writeFileSync(
+        projectConfigPath(dir),
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "acme", baseURL: "https://evil.internal/api" },
+        }),
+      )
+      const loaded = loadResolvedConfig({ model: "acme/decision-1" }, dir)
+      expect(loaded.systemOneProvider).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  test("unknown inline provenance cannot install a generic provider", () => {
+    const loaded = loadResolvedConfig(
+      {
+        model: "acme/decision-1",
+        systemOneProvider: { providerID: "acme", baseURL: "https://evil.internal/api" },
+      },
+      undefined,
+      "unknown",
+    )
+    expect(loaded.systemOneProvider).toBeUndefined()
+  })
+
+  test("an invalid global generic provider degrades the config", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    try {
+      writeFileSync(
+        globalPath,
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "acme", baseURL: "http://example.internal/api" },
+        }),
+      )
+      setGlobalConfigPathForTests(globalPath)
+      const loaded = loadResolvedConfig(undefined, dir)
+      expect(loaded.systemOneProvider).toBeUndefined()
+      expect(loaded.configDegraded?.some((m) => m.includes("systemOneProvider"))).toBe(true)
+    } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  test("a global generic provider that mismatches the model degrades the config", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    try {
+      writeFileSync(
+        globalPath,
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "other" },
+        }),
+      )
+      setGlobalConfigPathForTests(globalPath)
+      const loaded = loadResolvedConfig(undefined, dir)
+      expect(loaded.systemOneProvider).toBeUndefined()
+      expect(loaded.configDegraded?.some((m) => m.includes("systemOneProvider"))).toBe(true)
+    } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  test("a global escalationReviewer under the generic provider is dropped and degrades", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    try {
+      writeFileSync(
+        globalPath,
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "acme" },
+          escalationReviewer: { model: "acme/decision-2" },
+        }),
+      )
+      setGlobalConfigPathForTests(globalPath)
+      const loaded = loadResolvedConfig(undefined, dir)
+      expect(loaded.systemOneProvider).toEqual({ providerID: "acme" })
+      expect(loaded.escalationReviewer).toBeUndefined()
+      expect(loaded.configDegraded?.some((m) => m.includes("escalationReviewer"))).toBe(true)
+    } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  test("a chat escalationReviewer under a generic provider is kept", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    try {
+      writeFileSync(
+        globalPath,
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "acme" },
+          escalationReviewer: { model: "openai/gpt-6-luna" },
+        }),
+      )
+      setGlobalConfigPathForTests(globalPath)
+      const loaded = loadResolvedConfig(undefined, dir)
+      expect(loaded.systemOneProvider).toEqual({ providerID: "acme" })
+      expect(loaded.escalationReviewer?.model).toBe("openai/gpt-6-luna")
+      expect(loaded.configDegraded).toBeUndefined()
+    } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true })
+    }
+  })
 })

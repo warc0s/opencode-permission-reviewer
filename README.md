@@ -198,7 +198,9 @@ server reads that file and the TUI receives effective settings from the server.
 The model options are:
 
 - **`model`**: in `provider/model` form. Chat models must match a configured
-  OpenCode provider; supported Jev IDs use the direct System One API below.
+  OpenCode provider; supported Jev IDs use the direct System One API below, and
+  a configured `systemOneProvider` routes any model under that provider through
+  the typed System One API.
 - **`variant`**: reasoning effort the model supports (`max`, `high`, `medium`,
   `low`, `none`). Passed straight through to OpenCode. On V2, when the model
   does not offer the default `medium`, the review uses the model's own default;
@@ -269,6 +271,89 @@ the Liquid Console; its keys start with `liquid_`. Other providers, such as the
 `liquid` inference router in OpenCode's model catalog, also read
 `LIQUID_API_KEY`, so the plugin refuses to send a key that is not shaped like a
 Liquid AI key and the review follows the failure settings instead.
+
+#### Self-hosted / generic System One endpoint
+
+Any OpenCode provider that speaks the typed System One API can be used as the
+reviewer. Set `model` to `<provider>/<model>` and add `systemOneProvider` with
+the same provider ID. The plugin resolves the API key and base URL from the
+OpenCode provider config, so no duplicate key is needed:
+
+```jsonc
+// ~/.config/opencode/permission-reviewer.jsonc
+{
+  "model": "acme/decision-1",
+  "systemOneProvider": { "providerID": "acme" },
+}
+```
+
+Configure the provider in OpenCode as usual. V2 reads `settings.apiKey` /
+`settings.baseURL`:
+
+```jsonc
+// ~/.config/opencode/opencode.jsonc
+{
+  "providers": {
+    "acme": {
+      "settings": {
+        "baseURL": "https://example.internal/api",
+        "apiKey": "{env:ACME_API_KEY}",
+      },
+    },
+  },
+}
+```
+
+V1 reads `options.apiKey` / `options.baseURL`:
+
+```jsonc
+// ~/.config/opencode/opencode.jsonc
+{
+  "provider": {
+    "acme": {
+      "options": {
+        "baseURL": "https://example.internal/api",
+        "apiKey": "{env:ACME_API_KEY}",
+      },
+    },
+  },
+}
+```
+
+If the provider config does not expose a key or base URL (for example V2
+credential-store keys created through `/connect`), add fallbacks:
+
+```jsonc
+{
+  "model": "acme/decision-1",
+  "systemOneProvider": {
+    "providerID": "acme",
+    "baseURL": "https://example.internal/api",
+    "apiKeyEnv": "ACME_API_KEY",
+  },
+}
+```
+
+Resolution precedence:
+
+- **baseURL**: `systemOneProvider.baseURL` → OpenCode provider config base URL
+  (V2 `settings.baseURL`, V1 `options.baseURL`) → fail closed.
+- **apiKey**: OpenCode provider config key (V2 `settings.apiKey`, V1 resolved
+  provider `key` / `options.apiKey`) → `apiKeyEnv` → fail closed.
+
+OpenCode substitutes `{env:VAR}` at load. The plugin also resolves an exact,
+unsubstituted `{env:VAR}` from the process environment; `{file:...}` and any
+other interpolation fail closed. Base URLs are normalized: credentials, query
+strings, and fragments are rejected, HTTPS is required (loopback HTTP is allowed
+for local servers), and a trailing `/v1/systemone`, `/v1`, or slash is stripped.
+The typed response must echo the configured model ID; a different model is
+treated as an invalid decision.
+
+The generic provider is trusted-only: the project layer cannot set it. An
+`apiKeyEnv` naming another built-in provider's key is rejected, and a provider
+that is neither built-in nor configured throws instead of borrowing another
+provider's key. On V2, credential-store keys from `/connect` are not exposed
+through `provider.get`; use `apiKeyEnv` or provider `settings.apiKey`.
 
 For **Jev with selective reasoning escalation**, add a chat model already
 configured in OpenCode:
@@ -356,6 +441,7 @@ Every option is optional. Numeric/string options are clamped to safe bounds.
 | `variant`                      | `medium`                                                  | non-empty string                    | Reasoning variant passed to OpenCode                                                          |
 | `outputFormat`                 | `json_schema`                                             | `json_schema` / `text`              | How the reviewer returns its decision (`text` for models without structured output)           |
 | `escalationReviewer`           | unset                                                     | trusted object                      | Optional reasoning reviewer for valid but difficult Jev decisions                             |
+| `systemOneProvider`            | unset                                                     | trusted object                      | Generic System One endpoint: `providerID`, optional `baseURL` / `apiKeyEnv`                   |
 | `timeoutMs`                    | `120000`                                                  | `5000`–`600000`                     | Review timeout; put shared V1 settings in the global config                                   |
 | `confidenceThreshold`          | `0.7`                                                     | `0.5`–`1`                           | Minimum confidence to auto-act; below it escalates                                            |
 | `systemOneConfidenceThreshold` | `0.4`                                                     | `0.3`–`1`                           | Calibrated Jev outcome-confidence floor; below it escalates                                   |
@@ -388,8 +474,8 @@ Config is layered: built-in defaults ← trusted global
 The project layer crosses a trust boundary: it can only **tighten**
 security-sensitive fields, and its hardening survives even when a trusted layer
 set the same field. The project layer cannot choose the reviewer `model`,
-`escalationReviewer`, `variant`, `outputFormat`, or replace the `policy` text
-(these decide where code/context travels and how the
+`escalationReviewer`, `systemOneProvider`, `variant`, `outputFormat`, or replace
+the `policy` text (these decide where code/context travels and how the
 reviewer enforces and reports), cannot redirect `auditPath`, flip
 `retainReviewSessions`, `askDecisions`, or `debug`, grant `actorProfiles`, set
 `repositoryTrust: "trusted"`, downgrade a global `enforcementMode: "enforce"`,
@@ -776,17 +862,20 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
 
 ## Troubleshooting
 
-| Symptom                                       | Likely cause                                                                      | Fix                                                                                                                                                                         |
-| --------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every `ask` escalates after a long wait       | Reviewer model not found / provider not configured                                | Check the model ID in the global `permission-reviewer.jsonc`                                                                                                                |
-| Plugin does nothing                           | No `ask` rule in the host permission policy                                       | Set a V1 `"bash": "ask"` rule or a V2 shell permission with `effect: "ask"`                                                                                                 |
-| TUI overlay never appears                     | Wrong TUI config; stale process; or host without Solid/OpenTUI pipeline           | Check V1 `tui.json` or V2 global `cli.json`. The overlay is raw TSX (`dist/tui/tui.tsx`); a prebundled `dist/tui.js` does not render. Fully restart OpenCode after rebuilds |
-| Startup error: "authenticated SDK transport…" | OpenCode V1 outside `>=1.18.29 <2`, or an SDK change that hides the raw transport | Upgrade OpenCode and `@opencode-ai/plugin` into the supported range; report the version in an issue                                                                         |
-| Reviewer host connection unavailable          | Independent V2 server without a registered endpoint                               | Configure the trusted server URL and authentication, then restart                                                                                                           |
-| Reviews always time out                       | `timeoutMs` too low for the model                                                 | Raise `timeoutMs` (up to 600000)                                                                                                                                            |
-| `GIT_STATE_ANALYSIS` shows `spawn git ENOENT` | `git` not on `PATH`                                                               | Install `git`; Git enrichment degrades safely until then                                                                                                                    |
-| Want a version check                          | Host/SDK outside the supported range                                              | Run `opencode --version` and `opencode-permission-reviewer doctor`                                                                                                          |
-| Want to turn it off                           | -                                                                                 | Remove the plugin from the host config and, if installed, V1 `tui.json` or V2 global `cli.json`                                                                             |
+| Symptom                                                      | Likely cause                                                                                        | Fix                                                                                                                                                                         |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every `ask` escalates after a long wait                      | Reviewer model not found / provider not configured                                                  | Check the model ID in the global `permission-reviewer.jsonc`                                                                                                                |
+| Plugin does nothing                                          | No `ask` rule in the host permission policy                                                         | Set a V1 `"bash": "ask"` rule or a V2 shell permission with `effect: "ask"`                                                                                                 |
+| TUI overlay never appears                                    | Wrong TUI config; stale process; or host without Solid/OpenTUI pipeline                             | Check V1 `tui.json` or V2 global `cli.json`. The overlay is raw TSX (`dist/tui/tui.tsx`); a prebundled `dist/tui.js` does not render. Fully restart OpenCode after rebuilds |
+| Startup error: "authenticated SDK transport…"                | OpenCode V1 outside `>=1.18.29 <2`, or an SDK change that hides the raw transport                   | Upgrade OpenCode and `@opencode-ai/plugin` into the supported range; report the version in an issue                                                                         |
+| Reviewer host connection unavailable                         | Independent V2 server without a registered endpoint                                                 | Configure the trusted server URL and authentication, then restart                                                                                                           |
+| Reviews always time out                                      | `timeoutMs` too low for the model                                                                   | Raise `timeoutMs` (up to 600000)                                                                                                                                            |
+| Generic System One rejects "Unsupported System One provider" | `systemOneProvider.providerID` does not match the `model` provider, or the provider is not built-in | Set `systemOneProvider.providerID` to the `model` provider prefix, or use a built-in Jev/Liquid/Baseten route                                                               |
+| Generic System One rejects "Missing credentials"             | Provider config exposes no key and `apiKeyEnv` is unset or empty                                    | Set `systemOneProvider.apiKeyEnv` or provider `settings.apiKey` / `options.apiKey`                                                                                          |
+| Generic System One rejects "Missing base URL"                | Provider config exposes no base URL and `systemOneProvider.baseURL` is unset                        | Set `systemOneProvider.baseURL` or provider `settings.baseURL` / `options.baseURL`                                                                                          |
+| `GIT_STATE_ANALYSIS` shows `spawn git ENOENT`                | `git` not on `PATH`                                                                                 | Install `git`; Git enrichment degrades safely until then                                                                                                                    |
+| Want a version check                                         | Host/SDK outside the supported range                                                                | Run `opencode --version` and `opencode-permission-reviewer doctor`                                                                                                          |
+| Want to turn it off                                          | -                                                                                                   | Remove the plugin from the host config and, if installed, V1 `tui.json` or V2 global `cli.json`                                                                             |
 
 Enable `"debug": true` for verbose stderr logs while investigating. TUI load
 errors (`[tui.plugin] …`) are printed on the **TUI process console**, not in

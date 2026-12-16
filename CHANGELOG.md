@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-16
+
 ### Added
 
-- Generic System One reviewer endpoints (#159, thanks @amrali). Set
+- Generic System One reviewer endpoints (#158, #159, thanks @amrali). Set
   `systemOneProvider: { providerID }` to use any OpenCode provider that speaks
   the typed System One API, self-hosted servers included. The base URL and API
   key come from the trusted OpenCode provider config, or from the optional
@@ -61,7 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `doctor` lists the reasons when an invalid trusted config disables automatic
   approval.
 - Bumped `@opencode/client` to 2.5.1.
-- Development dependencies no longer carry critical or high severity advisories.
 - Verified with OpenCode V2 2.5.1, the current `latest`; V1 stays on 1.19.6.
 
 ### Fixed
@@ -75,7 +76,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Versioned interpreter names such as `python3.12`, `node22`, or `ruby3.2` get
   the same script inspection and code-execution classification as their
   unversioned names (#157, thanks @gragollier).
-
 - The emergency brake no longer rejects a request that authenticates with a key in
   a header, such as `curl -H "X-API-Key: $API_KEY" ...`, or a URL that mentions an
   API key. The reviewer decides; sending credentials in the request body or from a

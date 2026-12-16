@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Bumped `@opencode/client` to 2.5.1.
+- Verified with OpenCode V2 2.5.1, the current `latest`; V1 stays on 1.19.6.
+
 ## [2.5.5] - 2026-12-03
 
 ### Changed

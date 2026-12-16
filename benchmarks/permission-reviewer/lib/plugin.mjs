@@ -18,7 +18,7 @@ export const PINNED_BLOBS = {
   "src/emergency-brake.ts": "a95cff3ae99ce49941644e2e679ade0e5a955f9b",
   "src/redact.ts": "27f14d86cee160ca4d759b13bc681212ddc649c5",
   "src/capability/command-parser.ts": "f33c736c35c11177d19e786639c89daa0765c769",
-  "src/capability/bash-analyzer.ts": "9f67a75d42aa6fd117410dd14af88e6797926a29",
+  "src/capability/bash-analyzer.ts": "56cde9f32d0c5d5008690c89cd4ff2f2c2d0b1a7",
   "src/shell-lexer.ts": "31face9653bef008f3e87a7bfe69dcb407514d19",
   "src/capability/heredoc-extractor.ts": "8be628e6044c9922160ac58e7c55557bb563cc5c",
   "src/system-one/review.ts": "c8ada1639bd2969b4f775b5b5c7173b62fedd544",

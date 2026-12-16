@@ -84,7 +84,7 @@ function builtinTarget(words: ReadonlyArray<string>, from: Where): Where {
   if (words[index] === "--") index += 1
   const values = words.slice(index)
   if (values.length !== 1) return unknown("cd target is absent or ambiguous")
-  const target = values[0]!
+  const target = values[0]!.replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/, () => homedir())
   if (/[$`*?{}<>[]/.test(target)) return unknown("cd target contains unresolved shell expansion")
   if (target === "~" || target.startsWith("~/"))
     return { list: [resolve(homedir(), target.slice(2))] }

@@ -218,7 +218,7 @@ function isRemoteMutationOperand(value: string): boolean {
  *  destination, ln link name); `--target-directory`/`-t` names an additional
  *  destination directory everything lands under. Paths after `--` are
  *  operands like any other. */
-function mutationOperands(
+export function mutationOperands(
   base: string,
   cmd: ReadonlyArray<{ value: string }>,
 ): { sources: string[]; destinations: string[]; sawOperand: boolean } {
@@ -496,7 +496,10 @@ interface ReadOnlyToolMutation {
  *  treated as a workspace write (the current directory). */
 const directoryFallback = "."
 
-function readOnlyToolMutation(cmd: ShellToken[], base: string): ReadOnlyToolMutation | undefined {
+export function readOnlyToolMutation(
+  cmd: ShellToken[],
+  base: string,
+): ReadOnlyToolMutation | undefined {
   if (base === "find") {
     // GNU find accepts traversal options before its search roots. In
     // particular, `-D` consumes a separate diagnostics value; treating that
@@ -548,6 +551,9 @@ function readOnlyToolMutation(cmd: ShellToken[], base: string): ReadOnlyToolMuta
       ? result
       : undefined
   }
+  // ripgrep runs the program given here once per file.
+  if (base === "rg" && cmd.some(({ value }) => /^--(?:pre|hostname-bin)(?:=|$)/.test(value)))
+    return { executesCode: true, writeTargets: [] }
   if (base === "sort") return sortMutation(cmd)
   if (base === "uniq") return outputOperandMutation(cmd, UNIQ_OPTIONS)
   if (base === "xxd") return outputOperandMutation(cmd, XXD_OPTIONS)

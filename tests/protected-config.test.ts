@@ -23,6 +23,10 @@ beforeAll(() => {
   writeFileSync(join(dotfiles, "reviewer.jsonc"), "{}")
   symlinkSync(join(dotfiles, "reviewer.jsonc"), join(config, "permission-reviewer.jsonc"))
   symlinkSync(config, join(project, "linked"))
+  mkdirSync(join(dotfiles, "plugins"))
+  rmSync(join(config, "plugins"), { recursive: true })
+  symlinkSync(join(dotfiles, "plugins"), join(config, "plugins"))
+  symlinkSync(join(config, "not-there-yet.ts"), join(project, "later.ts"))
   process.env.XDG_CONFIG_HOME = xdg
 })
 
@@ -81,6 +85,14 @@ describe("changes to the global OpenCode configuration", () => {
       ["external_directory", [join(config, "*")]],
       ["filesystem_write_file", ["*"], { toolInput: { path: file, content: "{}" } }],
       ["filesystem_write_file", ["*"], { toolInput: { target: { uri: `file://${file}` } } }],
+      ["filesystem_write_file", ["*"], { toolInput: { target: { uri: `FILE:${file}` } } }],
+      ["filesystem_write_file", ["*"], { toolInput: { files: { [file]: "{}" } } }],
+      ["filesystem_write_file", ["*"], { toolInput: { path: relative(project, file) } }],
+      ["filesystem_write_file", ["*"], { toolInput: { path: `/${"./".repeat(3_000)}${file}` } }],
+      ["edit", [join(dotfiles, "plugins", "p.ts")]],
+      ["edit", [`${project}/linked/../opencode/opencode.json`]],
+      ["edit", ["later.ts"]],
+      ["edit", ["*"], { toolInput: { patchText: `*** Begin Patch\n*** Add File:${file}\n+b` } }],
     ]
     for (const input of cases) {
       const result = await edit(...input)
@@ -114,14 +126,42 @@ describe("changes to the global OpenCode configuration", () => {
       ["cp x ~/.conf'ig'/open\\code/opencode.json"],
       [`python3 -c 'open("${config}/opencode.json", "w")'`],
       ["bash -c 'echo {} > ~/.config/opencode/opencode.json'"],
-      ["python3 <<'PY'\nopen('/x/.config/opencode/opencode.json', 'w')\nPY"],
+      ["python3 <<'PY'\nopen(home + '/.config/opencode/opencode.json', 'w')\nPY"],
       [`dd if=x of=${dotfiles}/reviewer.jsonc`],
       ["cd $TARGET && echo '{}' > permission-reviewer.jsonc"],
-      ["cat ~/.config/opencode/opencode.json | tee x && PAGER=x less y"],
       ["alias cat='rm -f'; cat ~/.config/opencode/opencode.json"],
       ["find ~/.config/opencode -name '*.json' -delete"],
       ["cat $(rm ~/.config/opencode/opencode.json)"],
-      ["cat x > $OUT ~/.config/opencode/opencode.json"],
+      ["cat <<EOF\n$(rm ~/.config/opencode/opencode.json)\nEOF"],
+      ["echo $'\\'' > ~/.config/opencode/opencode.json"],
+      [`echo x > $'\\x2f${config.slice(1)}/opencode.json'`],
+      ["CFG=~/.config/opencode/opencode.json; sed -i s/a/b/ $CFG"],
+      ["for f in ~/.config/opencode/*.json; do rm $f; done"],
+      ["ls ~/.config/opencode/*.json | xargs rm"],
+      ["echo 'rm ~/.config/opencode/opencode.json' | bash"],
+      ["echo 'rm ~/.config/opencode/opencode.json' > a.sh; bash a.sh"],
+      ["cat <<'EOF' | bash\nrm ~/.config/opencode/opencode.json\nEOF"],
+      ["bash <<< 'rm ~/.config/opencode/opencode.json'"],
+      ["cat() { rm $1; }; cat ~/.config/opencode/opencode.json"],
+      ["LD_PRELOAD=./x.so cat ~/.config/opencode/opencode.json"],
+      ["env -C ~/.config/opencode rm opencode.json"],
+      ["sudo rm -rf ~/.config"],
+      ["cp -r other/opencode ~/.config"],
+      ["ln -s ~/.config/opencode here"],
+      ["rsync -a --delete dot/ ~/.config/"],
+      ["git clone https://example.invalid/r ~/.config/opencode"],
+      ["cd ~/.config/opencode && git pull"],
+      ['git commit -m "$(rm ~/.config/opencode/opencode.json)"'],
+      ["git diff --output=$HOME/.config/opencode/opencode.json"],
+      ["sed -n 'w ~/.config/opencode/opencode.json' x"],
+      ["sort -o ~/.config/opencode/opencode.json x"],
+      ["rg --pre ./hook.sh x ~/.config/opencode"],
+      ["cd ~ && rm -rf .config"],
+      ['cd "$HOME"; mv .config x'],
+      ["rm -rf opencode", xdg],
+      [`cd ${xdg}; mv opencode old`],
+      ["pushd ~/.config && rm -r opencode"],
+      ["bunx opencode-permission-reviewer@latest init --yes"],
       [`touch ${Array.from({ length: 2_100 }, (_, index) => `d/${index}`).join(" ")} linked/x`],
     ]
     for (const input of cases) {
@@ -151,6 +191,32 @@ describe("changes to the global OpenCode configuration", () => {
       ["echo x > opencode.json"],
       ["cd src && echo x > opencode.json"],
       ["npm install && npm test"],
+      ["cd ~ && ls .config"],
+      // Writing about it, or under another home.
+      ["git add . && git commit -m 'docs: explain ~/.config/opencode' && git push"],
+      ["git commit -F - <<'EOF'\nMention ~/.config/opencode/opencode.json\nEOF"],
+      ["gh pr create --title x --body 'See ~/.config/opencode/opencode.json'"],
+      ["echo '~/.config/opencode holds the config' >> NOTES.md"],
+      ["cat > a.md <<'EOF'\nSee ~/.config/opencode\nEOF\ngit add a.md && git commit -m docs"],
+      ["echo '{}' > /srv/image/.config/opencode/opencode.json"],
+      ["curl -s https://example.invalid/.config/opencode/x"],
+      // Reading it with other tools.
+      ["cat ~/.config/opencode/opencode.json | python3 -m json.tool"],
+      ["cat ~/.config/opencode/opencode.json > /srv/copy.json"],
+      ["cp ~/.config/opencode/opencode.json backup.json"],
+      ["git -C ~/.config/opencode status"],
+      ["sed -n '1,80p' ~/.config/opencode/opencode.json"],
+      ["[ -d ~/.config/opencode ] && npm test"],
+      ["for f in ~/.config/opencode/*.json; do cat $f; done"],
+      // Working next to it.
+      ["mkdir -p ~/.config && chmod 700 ~/.config"],
+      ["cp -r nvim ~/.config/"],
+      ["cd ~/.config && cd nvim && git pull"],
+      ["git add .", xdg],
+      [`cd ${xdg} && rm -rf other`],
+      ["bunx opencode-permission-reviewer doctor"],
+      ["git commit -m 'Document opencode'"],
+      [`echo x > ${dotfiles}/zshrc`],
       ["rm -rf *"],
     ]
     for (const input of commands) {

@@ -122,8 +122,8 @@ export async function assembleEvidence(
     directory: ctx.directory,
     worktree: ctx.worktree,
     parsed,
-    capability,
-  })
+    // A failed check must not look like a harmless request.
+  }).catch(() => true)
 
   const contextMs = performance.now() - contextStart
 

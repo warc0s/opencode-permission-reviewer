@@ -603,7 +603,8 @@ transport **never changes the safety decision**.
    `env VAR=x rm -rf /`, `/bin/rm -rf /`, `sh -c 'rm -rf /'`, `ssh host rm -rf /`,
    and `busybox rm -rf /` are all caught. A live root glob (`rm -rf /*`) and
    redirections onto real block devices (`> /dev/sda`, `tee /dev/sda`) are
-   treated as root destruction. Wrapper nesting deeper than a fixed
+   treated as root destruction. Authenticating with a key in a request header is
+   ordinary use and goes to the reviewer. Wrapper nesting deeper than a fixed
    budget (or command lists beyond a fixed size) is not resolved: the brake
    stays quiet for what it cannot fully see, the capability analysis is marked
    partial, and automatic approval is blocked, escalating to the user instead.
@@ -700,16 +701,18 @@ by itself** (one narrow deterministic exception exists for SSH, below).
 - **Local interpreter commands** (Python, Node, Bun, shell, Ruby, Perl, versioned
   names such as `python3.12`, and compound commands that first activate an
   environment) get the same bounded inspection when they name an explicit
-  script. Inline code, modules, stdin programs, dynamic paths, and remote-only
-  SSH arguments are not misidentified as local files.
+  script, including preloaded files and `node --test` files. Inline code,
+  modules, stdin programs, dynamic paths, and remote-only SSH arguments are not
+  misidentified as local files. When several scripts do not fit the evidence
+  limit, each keeps its beginning and end and is marked as truncated.
 - **Package scripts** (`bun run`, `npm run`, `pnpm run`, and `yarn run`) include
   the selected manifest definition, defined conditional lifecycle hooks, and
   bounded literal calls to other local scripts. Inspection never executes
   package code. Cycles, unsupported workspace selection, unavailable files,
   and expansion limits remain explicit gaps. Running a local script reports
   possible network access rather than an observed network operation.
-- **Git operations** (`add`, `commit`, `checkout`, `restore`, `rm`, `merge`,
-  `rebase`, and `stash`) get a
+- **Git operations** (`add`, `commit`, `checkout`, `restore`, `switch`, `reset`,
+  `clean`, `rm`, `merge`, `rebase`, and `stash`) get a
   read-only pre-command snapshot: current branch, files already staged before
   the command, unstaged/untracked files, planned targets, unresolved
   shell-expanded paths, and a bounded numstat for changes that would be
@@ -720,7 +723,8 @@ by itself** (one narrow deterministic exception exists for SSH, below).
   snapshot and neutralized with config overrides (including dotted names); if
   the configuration cannot be fully verified — too many filters, or the config
   scan itself fails — the snapshot is withheld rather than risk executing
-  repository-configured commands. Verification and inspection are still two
+  repository-configured commands. Snapshots do not look inside submodules, which
+  have their own configuration. Verification and inspection are still two
   distinct moments: a filter configured between them is a residual race the
   snapshot does not claim to eliminate.
   Merge snapshots identify the in-progress merge index and unresolved paths.
@@ -743,8 +747,9 @@ reading an unrelated repository. Missing, blocked, and truncated executable
 stdin is explicitly identified so the reviewer fails safe.
 
 The **only** deterministic SSH preflight rejection is an executable stdin file
-that still does not exist after a 100 ms recheck — the primary agent gets an
-actionable instruction to create it and retry. Every other SSH case (sensitive,
+that still does not exist after a 100 ms recheck, when nothing earlier in the
+command can create it. The primary agent gets an actionable instruction to create
+it and retry. Every other SSH case (sensitive,
 binary, blocked, or truncated evidence) remains a reviewer decision.
 
 ## Safety properties
@@ -777,9 +782,11 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
   `opencode` folder in `~/.config` or `$XDG_CONFIG_HOME` holds this plugin's
   rules as well as your plugins and providers, so no model may approve an edit to
   it, and `escalationMode: "deny"` rejects one. File edits are matched by their
-  real path, links included. A shell command that names the folder counts unless
-  it plainly only reads. A path assembled at run time can escape this check and
-  is reviewed like any other command.
+  real path, links included. Each shell command is judged by what it does with
+  the folder: reading it, copying from it, or mentioning it in a commit message
+  is reviewed as usual. A path assembled at run time can escape this check and is
+  reviewed like any other command. `explain` shows `protectedConfig` when the
+  rule applies.
 - A manual reply that arrives while a review is in flight **supersedes** it: the
   reviewer stops without replying or resurrecting a UI state.
 - Approvals are silent to the primary agent (no tool-result annotation); denials

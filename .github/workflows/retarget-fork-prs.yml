@@ -1,0 +1,31 @@
+name: retarget-fork-prs
+
+# GitHub proposes `main` as the base of every pull request, but contributions go
+# to `dev`. This moves a pull request from a fork when it is opened, so a
+# maintainer can still send it back to `main` afterwards. Pull requests from this
+# repository (releases and hotfixes) are left alone.
+#
+# `pull_request_target` gives this job a write token for a fork's pull request:
+# never check out or run anything from it here.
+
+on:
+  pull_request_target:
+    types: [opened]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  retarget:
+    name: retarget to dev
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Change the base branch to dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+        run: gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PULL" -f base=dev

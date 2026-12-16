@@ -28,4 +28,13 @@ describe("workflow action pinning", () => {
       }
     }
   })
+
+  test("a workflow with write access to fork pull requests runs no action or checkout", () => {
+    const workflowsDir = join(import.meta.dir, "..", ".github", "workflows")
+    for (const file of readdirSync(workflowsDir).filter((name) => name.endsWith(".yml"))) {
+      const text = readFileSync(join(workflowsDir, file), "utf8")
+      if (!/^\s+pull_request_target:/m.test(text)) continue
+      expect(text, file).not.toMatch(/uses:|git (?:clone|fetch)|gh pr checkout/)
+    }
+  })
 })

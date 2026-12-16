@@ -16,7 +16,8 @@ bun run check   # typecheck + tests — must pass before any push
 ## Before you open a PR
 
 Create your branch from `dev` and open your contribution PR against `dev`.
-GitHub defaults to `main`, so select `dev` as the base branch explicitly.
+GitHub defaults to `main`, so select `dev` as the base branch explicitly. A pull
+request opened from a fork against `main` is moved to `dev` automatically.
 Maintainers promote validated changes from `dev` to `main` through a separate
 PR; releases are cut from `main`.
 

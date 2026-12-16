@@ -66,6 +66,8 @@ export interface CommandSegment {
   tokens: string[]
   preceding?: string
   endedBy?: string
+  /** The segment redirects its standard input. */
+  readsInput?: true
 }
 
 export function commandSegments(command: string): CommandSegment[] {
@@ -75,6 +77,9 @@ export function commandSegments(command: string): CommandSegment[] {
       tokens: normalized.tokens.map((token) => token.value),
       ...(segment.precededBy === undefined ? {} : { preceding: segment.precededBy }),
       ...(segment.endedBy === undefined ? {} : { endedBy: segment.endedBy }),
+      ...(normalized.redirections.some(({ operator }) => /^0?</.test(operator))
+        ? { readsInput: true as const }
+        : {}),
     }
   })
 }
@@ -316,6 +321,9 @@ const SSH_VALUE_OPTIONS = new Set([
   "-Q",
   "-O",
   "-E",
+  "-S",
+  "-B",
+  "-P",
 ])
 
 /** First value-taking option in an OpenSSH short-option cluster. The value is

@@ -4,6 +4,7 @@ import { promisify } from "node:util"
 import { basename, resolve } from "node:path"
 import type { PermissionRequest } from "./types.ts"
 import { localExecutableCommand } from "./evidence/local-command.ts"
+import { evidenceJson } from "./evidence/serialize.ts"
 import {
   approvedEvidenceRoots,
   isWithinRoot,
@@ -131,11 +132,23 @@ function networkOperand(
   return repoOverride === undefined ? { operand } : { repoOverride }
 }
 
+/** Global Git options that take the next word as their value. */
+const GIT_VALUE_OPTIONS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+  "--super-prefix",
+  "--attr-source",
+])
+
 function gitSubcommand(tokens: string[], gitIndex: number): { command?: string; index: number } {
   let index = gitIndex + 1
   while (index < tokens.length) {
     const token = tokens[index]!
-    if (token === "-C" || token === "-c" || token === "--git-dir" || token === "--work-tree") {
+    if (GIT_VALUE_OPTIONS.has(token)) {
       index += 2
       continue
     }
@@ -163,6 +176,25 @@ function positionalAfter(tokens: string[], index: number): string[] {
   return values
 }
 
+/** Environment that points Git at another repository or configuration. */
+const GIT_LOCATION = /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG[^=]*)=/
+
+/** Paths whose uncommitted changes a `restore` or `checkout` discards. */
+function discardedPaths(subcommand: string, args: string[]): string[] {
+  const separator = args.indexOf("--")
+  if (separator >= 0) return args.slice(separator + 1)
+  const operands: string[] = []
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!
+    if (["-s", "--source", "--pathspec-from-file"].includes(arg)) index += 1
+    else if (["-b", "-B", "--orphan"].includes(arg) && subcommand === "checkout") return []
+    else if (!arg.startsWith("-")) operands.push(arg)
+  }
+  if (subcommand === "restore") return operands
+  // The first word of `checkout` is a branch or commit unless it is plainly a path.
+  return /^\.{1,2}(?:\/|$)/.test(operands[0] ?? "") ? operands : operands.slice(1)
+}
+
 function gitExecutionDirectory(
   tokens: string[],
   gitIndex: number,
@@ -171,7 +203,7 @@ function gitExecutionDirectory(
   prefix: string[],
 ): { directory?: string; reason?: string } {
   if (!initialDirectory) return { reason: "working directory before Git is unresolved" }
-  if (prefix.some((token) => /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|CONFIG[^=]*)=/.test(token)))
+  if (prefix.some((token) => GIT_LOCATION.test(token)))
     return { reason: "Git repository or configuration environment overrides are unresolved" }
   let directory = initialDirectory
   for (let index = gitIndex + 1; index < subcommandIndex; index += 1) {
@@ -186,7 +218,7 @@ function gitExecutionDirectory(
       token === "-c" ? tokens[index + 1] : token.startsWith("-c") ? token.slice(2) : undefined
     if (
       config &&
-      /^(?:remote\.|url\.|branch\..*\.(?:remote|pushRemote)=|core\.worktree=)/i.test(config)
+      /^(?:remote\.|url\.|include|branch\..*\.(?:remote|pushRemote)=|core\.worktree=)/i.test(config)
     )
       return { reason: "Git destination or worktree configuration overrides are unresolved" }
     let target: string | undefined
@@ -197,7 +229,11 @@ function gitExecutionDirectory(
       target = token.slice(2)
     }
     if (target === undefined) continue
-    if (/[$`*?{}<>]/.test(target)) return { reason: "git -C contains unresolved shell expansion" }
+    if (/[$`*?{}<>[]|^~/.test(target))
+      return { reason: "git -C contains unresolved shell expansion" }
+    // Git follows a link before `..`, so the path cannot be shortened as text.
+    if (/(?:^|\/)(?!\.{1,2}\/)[^/]+\/+(?:\.\/+)*\.\.(?:\/|$)/.test(target))
+      return { reason: "git -C goes back through a directory that may be a link" }
     directory = resolve(directory, target)
   }
   return { directory }
@@ -218,7 +254,10 @@ function plannedActions(segments: ShellCommandSegmentWithDirectory[]): PlannedGi
   const executionDirectories = new Set<string>()
   const directoryReasons = new Set<string>()
 
+  let environment: string[] = []
   for (const segment of segments) {
+    // `export GIT_DIR=...` reaches every later command.
+    environment = environment.concat(segment.tokens.filter((token) => GIT_LOCATION.test(token)))
     const local = localExecutableCommand(segment.tokens)
     if (!local || basename(local.tokens[0] ?? "") !== "git") continue
     const tokens = local.tokens
@@ -234,18 +273,18 @@ function plannedActions(segments: ShellCommandSegmentWithDirectory[]): PlannedGi
         "rm",
         "merge",
         "rebase",
+        "reset",
+        "clean",
+        "switch",
         "stash",
         ...GIT_REMOTE_COMMANDS,
       ].includes(subcommand)
     )
       continue
-    const execution = gitExecutionDirectory(
-      tokens,
-      gitIndex,
-      index,
-      segment.directory,
-      local.prefix,
-    )
+    const execution = gitExecutionDirectory(tokens, gitIndex, index, segment.directory, [
+      ...environment,
+      ...local.prefix,
+    ])
     if (execution.directory) executionDirectories.add(execution.directory)
     else
       directoryReasons.add(
@@ -274,10 +313,8 @@ function plannedActions(segments: ShellCommandSegmentWithDirectory[]): PlannedGi
     if (subcommand === "commit") result.commit = true
     if (subcommand === "add") result.plannedAdd.push(...positionalAfter(tokens, index))
     if (subcommand === "rm") result.removeTargets.push(...positionalAfter(tokens, index))
-    if (subcommand === "checkout" || subcommand === "restore") {
-      const separator = tokens.indexOf("--", index + 1)
-      if (separator >= 0) result.discardTargets.push(...tokens.slice(separator + 1))
-    }
+    if (subcommand === "checkout" || subcommand === "restore")
+      result.discardTargets.push(...discardedPaths(subcommand, tokens.slice(index + 1)))
     if (
       subcommand === "push" ||
       subcommand === "fetch" ||
@@ -967,18 +1004,11 @@ export async function enrichGitEvidence(
     ...planned,
     remoteCandidates: planned.remoteCandidates.map(sanitizeRemoteUrl),
   }
+  const unavailable = (reason: string): GitEnrichmentResult => ({
+    text: `GIT_STATE_ANALYSIS\n${evidenceJson({ status: "unavailable", reason, planned: publicPlanned }).slice(0, maxChars)}`,
+  })
   if (!planned.executionDirectory) {
-    return {
-      text: `GIT_STATE_ANALYSIS\n${JSON.stringify(
-        {
-          status: "unavailable",
-          reason: planned.directoryReason ?? "Git directory is unresolved",
-          planned: publicPlanned,
-        },
-        null,
-        2,
-      ).slice(0, maxChars)}`,
-    }
+    return unavailable(planned.directoryReason ?? "Git directory is unresolved")
   }
 
   // The planned directory comes from the reviewed action itself (its workdir,
@@ -992,31 +1022,11 @@ export async function enrichGitEvidence(
   const realPlannedDirectory = await realpath(plannedDirectory).catch(() => undefined)
   const gitDirectory = realPlannedDirectory
   if (gitDirectory === undefined) {
-    return {
-      text: `GIT_STATE_ANALYSIS\n${JSON.stringify(
-        {
-          status: "unavailable",
-          reason: "planned Git directory does not resolve to a real path",
-          planned: publicPlanned,
-        },
-        null,
-        2,
-      ).slice(0, maxChars)}`,
-    }
+    return unavailable("planned Git directory does not resolve to a real path")
   }
   const roots = await approvedEvidenceRoots(directory, worktree)
   if (!roots.some((root) => isWithinRoot(gitDirectory, root))) {
-    return {
-      text: `GIT_STATE_ANALYSIS\n${JSON.stringify(
-        {
-          status: "unavailable",
-          reason: "planned Git directory is outside approved enrichment roots",
-          planned: publicPlanned,
-        },
-        null,
-        2,
-      ).slice(0, maxChars)}`,
-    }
+    return unavailable("planned Git directory is outside approved enrichment roots")
   }
   let neutralization: string[]
   try {
@@ -1025,13 +1035,7 @@ export async function enrichGitEvidence(
     // Fail closed: without a verified config we cannot prove the inspection
     // would not run repository-configured filters, so no snapshot is taken.
     const reason = `unable to verify git conversion filters before inspection (${error instanceof Error ? error.message : String(error)})`
-    return {
-      text: `GIT_STATE_ANALYSIS\n${JSON.stringify(
-        { status: "unavailable", reason: reason.slice(0, 1_000), planned: publicPlanned },
-        null,
-        2,
-      ).slice(0, maxChars)}`,
-    }
+    return unavailable(reason.slice(0, 1_000))
   }
 
   // Resolve the repository root first and require it inside the approved
@@ -1043,48 +1047,30 @@ export async function enrichGitEvidence(
   // run yet, so racing it requires a second concurrent process.
   const root = await runGit(gitDirectory, ["rev-parse", "--show-toplevel"], neutralization)
   if (!root.ok) {
-    return {
-      text: `GIT_STATE_ANALYSIS\n${JSON.stringify(
-        { status: "unavailable", reason: root.reason, planned: publicPlanned },
-        null,
-        2,
-      ).slice(0, maxChars)}`,
-    }
+    return unavailable(root.reason)
   }
   const repositoryRoot = await realpath(root.stdout.trim()).catch(() => undefined)
   if (repositoryRoot === undefined || !roots.some((r) => isWithinRoot(repositoryRoot, r))) {
-    return {
-      text: `GIT_STATE_ANALYSIS\n${JSON.stringify(
-        {
-          status: "unavailable",
-          reason: "repository root is outside approved enrichment roots",
-          planned: publicPlanned,
-        },
-        null,
-        2,
-      ).slice(0, maxChars)}`,
-    }
+    return unavailable("repository root is outside approved enrichment roots")
   }
 
   const status = await runGit(
     gitDirectory,
-    ["status", "--porcelain=v1", "--branch", "--untracked-files=normal"],
+    // Looking inside a submodule would run the filters that its own
+    // configuration sets, which the overrides above do not cover.
+    [
+      "status",
+      "--porcelain=v1",
+      "--branch",
+      "--untracked-files=normal",
+      "--ignore-submodules=dirty",
+    ],
     neutralization,
   )
   if (!status.ok || !/^## [^\r\n]+\r?\n/.test(status.stdout)) {
-    return {
-      text: `GIT_STATE_ANALYSIS\n${JSON.stringify(
-        {
-          status: "unavailable",
-          reason: status.ok
-            ? "Git status output is incomplete: missing branch header"
-            : status.reason,
-          planned: publicPlanned,
-        },
-        null,
-        2,
-      ).slice(0, maxChars)}`,
-    }
+    return unavailable(
+      status.ok ? "Git status output is incomplete: missing branch header" : status.reason,
+    )
   }
 
   const parsed = parseStatus(status.stdout)
@@ -1132,7 +1118,14 @@ export async function enrichGitEvidence(
       ? undefined
       : await runGit(
           gitDirectory,
-          ["diff", "--numstat", "--no-ext-diff", "--", ...affectedTargets],
+          [
+            "diff",
+            "--numstat",
+            "--no-ext-diff",
+            "--ignore-submodules=dirty",
+            "--",
+            ...affectedTargets,
+          ],
           neutralization,
         )
 
@@ -1142,6 +1135,15 @@ export async function enrichGitEvidence(
     branch: parsed.branch,
     plannedCommands: planned.commands,
     commitRequested: planned.commit,
+    // Before the file lists, so a cut at the limit never hides a destination.
+    ...(remoteResolution === undefined
+      ? {}
+      : {
+          remoteTargets: remoteResolution.targets,
+          remoteTargetsOmitted: remoteResolution.omitted,
+          defaultRemotes: remoteResolution.defaults,
+          configuredRemotes: configuredNames,
+        }),
     plannedAdd: boundedList(planned.plannedAdd),
     preexistingStaged: boundedList(parsed.staged),
     ...(mergeHead?.ok
@@ -1157,14 +1159,6 @@ export async function enrichGitEvidence(
     untracked: boundedList(parsed.untracked),
     discardTargets: boundedList(planned.discardTargets),
     removeTargets: boundedList(planned.removeTargets),
-    ...(remoteResolution === undefined
-      ? {}
-      : {
-          remoteTargets: remoteResolution.targets,
-          remoteTargetsOmitted: remoteResolution.omitted,
-          defaultRemotes: remoteResolution.defaults,
-          configuredRemotes: configuredNames,
-        }),
     unresolvedPlannedPaths: boundedList(
       unresolved([...planned.plannedAdd, ...planned.discardTargets, ...planned.removeTargets]),
     ),
@@ -1174,7 +1168,7 @@ export async function enrichGitEvidence(
         ? { affectedTargetNumstat: targetDiff.stdout.slice(0, 8_000) || "<no unstaged diff>" }
         : { affectedTargetNumstat: `<unavailable: ${targetDiff.reason}>` }),
   }
-  const serialized = JSON.stringify(record, null, 2)
+  const serialized = evidenceJson(record)
   const bounded =
     serialized.length <= maxChars
       ? serialized

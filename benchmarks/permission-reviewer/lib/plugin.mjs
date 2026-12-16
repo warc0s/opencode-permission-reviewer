@@ -9,7 +9,7 @@ import { assert, sha256 } from "./util.mjs"
 // Git blob hashes of the security-critical files actually inspected for this kit.
 export const PINNED_BLOBS = {
   "src/policy.ts": "72dc68cc8de6f536b196e3ffbe840f8b2236cd01",
-  "src/context.ts": "33daf9e5ac2c02d7e12cf4f8057cb1dc34a685fe",
+  "src/context.ts": "180a5ea2d8c3856b758a98f72288f8d389756eb2",
   "src/config.ts": "625c3f17038932d198aa8931dcefd2d2bf6ec2f2",
   "src/decision.ts": "ad3443f3bf2ca1b34b3b23e8115c79148e19238b",
   "src/policy/policy-engine.ts": "067e40c6582fb057fdce0b19aff5c9bf9ad2006c",
@@ -19,7 +19,7 @@ export const PINNED_BLOBS = {
   "src/redact.ts": "27f14d86cee160ca4d759b13bc681212ddc649c5",
   "src/capability/command-parser.ts": "f33c736c35c11177d19e786639c89daa0765c769",
   "src/capability/bash-analyzer.ts": "9f67a75d42aa6fd117410dd14af88e6797926a29",
-  "src/shell-lexer.ts": "8b1ed03f11e5f1660ae093afa32d1d9b971b21ef",
+  "src/shell-lexer.ts": "31face9653bef008f3e87a7bfe69dcb407514d19",
   "src/capability/heredoc-extractor.ts": "8be628e6044c9922160ac58e7c55557bb563cc5c",
   "src/system-one/review.ts": "c8ada1639bd2969b4f775b5b5c7173b62fedd544",
 }

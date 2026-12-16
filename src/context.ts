@@ -55,6 +55,9 @@ function stableJson(value: unknown, max: number): string {
       value,
       (_key, item) => {
         if (typeof item === "bigint") return item.toString()
+        // Quotes inside a string are escaped once serialized, and the rules for
+        // quoted credentials no longer match.
+        if (typeof item === "string") return redactSecrets(item)
         if (typeof item === "object" && item !== null) {
           if (seen.has(item)) return "[Circular]"
           seen.add(item)

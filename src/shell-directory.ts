@@ -3,6 +3,7 @@ import { basename, isAbsolute, resolve } from "node:path"
 import {
   normalizeShellRedirections,
   SHELL_KEYWORDS,
+  type CommandSegment,
   type ShellSegment,
   type ShellToken,
 } from "./shell-lexer.ts"
@@ -18,6 +19,9 @@ import {
 export interface ShellCommandSegmentWithDirectory {
   tokens: string[]
   preceding?: string
+  readsInput?: true
+  /** The segment is the last one of a `( ... )` group. */
+  endsGroup?: true
   /** The one directory the segment runs in. Absent when it is unknown or one
    *  of several. */
   directory?: string
@@ -138,7 +142,7 @@ const list = (start: Where): List => {
 
 /** Follow the working directory through already separated segments. */
 export function trackSegmentDirectories(
-  segments: ReadonlyArray<{ tokens: string[]; preceding?: string; endedBy?: string }>,
+  segments: ReadonlyArray<CommandSegment>,
   initialDirectory: string | undefined,
 ): ShellCommandSegmentWithDirectory[] {
   const result: ShellCommandSegmentWithDirectory[] = []
@@ -295,6 +299,8 @@ export function trackSegmentDirectories(
     result.push({
       tokens,
       ...(segment.preceding === undefined ? {} : { preceding: segment.preceding }),
+      ...(segment.readsInput ? { readsInput: true as const } : {}),
+      ...(endedBy === ")" ? { endsGroup: true as const } : {}),
       directories: current.at.list ?? [],
       ...(current.at.list?.length === 1
         ? { directory: current.at.list[0]! }

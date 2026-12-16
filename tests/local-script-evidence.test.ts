@@ -180,7 +180,7 @@ describe("local script evidence enrichment", () => {
       "node --conditions ./argument.js ./actual.js",
       "node -C ./argument.js ./actual.js",
       "node --env-file ./argument.js ./actual.js",
-      "node --experimental-loader ./argument.js ./actual.js",
+      "node --title ./argument.js ./actual.js",
     ]) {
       const result = await enrichLocalScriptEvidence(
         request({ metadata: { command }, patterns: [command] }),
@@ -191,6 +191,120 @@ describe("local script evidence enrichment", () => {
       expect(result.text).toContain("actual script sentinel")
       expect(result.text).not.toContain("argument-only sentinel")
     }
+  })
+
+  test("options that take a value never hide or replace the script", async () => {
+    const directory = await fixture()
+    await writeFile(join(directory, "value"), "value sentinel")
+    await writeFile(join(directory, "actual"), "actual sentinel")
+    const collect = (command: string) =>
+      enrichLocalScriptEvidence(
+        request({ metadata: { command }, patterns: [command] }),
+        directory,
+        directory,
+        8000,
+      )
+    for (const command of [
+      "python -I ./actual",
+      "python -W value -X dev ./actual",
+      "python -uW value ./actual",
+      "bash -euo value ./actual",
+      "bash +x --rcfile value ./actual",
+      "bash -O value ./actual",
+      "bash -r ./actual",
+      "dash -e ./actual",
+      "perl -I value -w ./actual",
+      "perl -Mstrict -lw ./actual",
+      "ruby -r value -W1 ./actual",
+      "nodejs --title value ./actual",
+      "bun --define value ./actual",
+      "pypy3 -s ./actual",
+    ]) {
+      const { text } = await collect(command)
+      expect(text, command).toContain("actual sentinel")
+      expect(text, command).not.toContain("value sentinel")
+    }
+    for (const command of [
+      "python -Ic 'print(1)' ./actual",
+      "python -Im module ./actual",
+      "bash -ec 'ls' ./actual",
+      "bash -es ./actual",
+      "perl -lne 'print' ./actual",
+      "ruby -C value ./actual",
+      "node --run build ./actual",
+      "node inspect ./actual",
+    ])
+      expect((await collect(command)).text, command).toBe("")
+  })
+
+  test("attaches every file that one command runs", async () => {
+    const directory = await fixture()
+    for (const name of ["hook", "main", "second"])
+      await writeFile(join(directory, `${name}.js`), `"${name} sentinel"`)
+    for (const [command, names] of [
+      ["node -r ./hook.js main.js", ["hook", "main"]],
+      ["node --import=./hook.js main.js", ["hook", "main"]],
+      ["node --test main.js second.js", ["main", "second"]],
+      ["bun --preload ./hook.js run main.js", ["hook", "main"]],
+    ] as const) {
+      const { text } = await enrichLocalScriptEvidence(
+        request({ metadata: { command }, patterns: [command] }),
+        directory,
+        directory,
+        8000,
+      )
+      for (const name of names) expect(text, command).toContain(`${name} sentinel`)
+    }
+  })
+
+  test("long scripts are shortened and marked, never dropped", async () => {
+    const directory = await fixture()
+    for (const name of ["first", "second", "third"])
+      await writeFile(
+        join(directory, `${name}.sh`),
+        `echo ${name}-head\n${"true\n".repeat(1500)}echo ${name}-tail\n`,
+      )
+    await writeFile(join(directory, "small.sh"), "echo small\n")
+    const command = "bash first.sh && bash second.sh && bash third.sh && bash small.sh"
+    const result = await enrichLocalScriptEvidence(
+      request({ metadata: { command }, patterns: [command] }),
+      directory,
+      directory,
+      12_000,
+    )
+    expect(result.text.length).toBeLessThanOrEqual(12_100)
+    expect(result.truncated).toBe(true)
+    const records = JSON.parse(result.text.slice(result.text.indexOf("\n"))) as Array<{
+      status: string
+      content: string
+    }>
+    expect(records.map((record) => record.status)).toEqual([
+      "truncated",
+      "truncated",
+      "truncated",
+      "included",
+    ])
+    for (const [index, name] of ["first", "second", "third"].entries()) {
+      expect(records[index]!.content).toContain(`${name}-head`)
+      expect(records[index]!.content).toContain(`${name}-tail`)
+      expect(records[index]!.content).toContain("<omitted characters=")
+    }
+  })
+
+  test("a quoted secret in a script is redacted", async () => {
+    const directory = await fixture()
+    const secret = ["correct", "horse", "battery"].join("-")
+    await writeFile(join(directory, "run.py"), `auth_token = "${secret}"\nprint("ok")\n`)
+    const command = "python run.py"
+    const { text } = await enrichLocalScriptEvidence(
+      request({ metadata: { command }, patterns: [command] }),
+      directory,
+      directory,
+      8000,
+    )
+    expect(text).not.toContain(secret)
+    expect(text).toContain("[REDACTED:")
+    expect(text).toContain('print(\\"ok\\")')
   })
 
   test("equal relative file names in different working directories keep both scripts", async () => {

@@ -118,54 +118,28 @@ export function createSystemOneInvoker(
       return data
     }
 
-  // Static path: a built-in provider, or a generic provider with no credential
-  // resolver. The generic provider uses `apiKeyEnv`/`baseURL` and fails closed
-  // when either is missing.
-  if (generic === undefined || resolveCredentials === undefined) {
-    let apiKey: string | undefined
-    let baseURL: string | undefined
-    if (generic !== undefined) {
-      apiKey = resolveConfigReference(
-        generic.apiKeyEnv === undefined ? undefined : process.env[generic.apiKeyEnv],
-      )
-      baseURL = generic.baseURL
-      if (baseURL === undefined) {
-        throw new Error(
-          `Missing baseURL for System One provider "${providerID}" (reviewer ${config.model})`,
-        )
-      }
-    } else {
-      apiKey = process.env[builtinKeyEnv!]?.trim()
-      baseURL = builtinBaseURL
-    }
-    if (!apiKey) {
-      throw new Error(
-        generic !== undefined
-          ? `Missing apiKeyEnv for System One provider "${providerID}" (reviewer ${config.model})`
-          : `Missing ${builtinKeyEnv} for System One reviewer ${config.model}`,
-      )
-    }
-    return invokeWith(buildClient(apiKey, baseURL))
+  if (generic === undefined) {
+    const apiKey = process.env[builtinKeyEnv!]?.trim()
+    if (!apiKey) throw new Error(`Missing ${builtinKeyEnv} for System One reviewer ${config.model}`)
+    return invokeWith(buildClient(apiKey, builtinBaseURL))
   }
 
-  // Async generic path: resolve credentials per review from the host provider
-  // config, falling back to `apiKeyEnv`. Cache the client by (apiKey, baseURL).
-  let cachedClient: TypeSafeClient | undefined
-  let cachedKey: string | undefined
-  let cachedBaseURL: string | undefined
+  // Generic path: explicit reviewer settings win and need no host lookup. The
+  // host's trusted provider config fills in whatever they leave out.
   return async (state, signal) => {
-    const credentials = await resolveCredentials(providerID)
-    const apiKey =
-      resolveConfigReference(credentials?.apiKey) ??
-      resolveConfigReference(
-        generic.apiKeyEnv === undefined ? undefined : process.env[generic.apiKeyEnv],
-      )
+    const explicitKey =
+      generic.apiKeyEnv === undefined ? undefined : process.env[generic.apiKeyEnv]?.trim()
+    const host =
+      explicitKey && generic.baseURL !== undefined
+        ? undefined
+        : await resolveCredentials?.(providerID, signal)
+    const apiKey = explicitKey || resolveConfigReference(host?.apiKey)
     if (!apiKey) {
       throw new Error(
         `Missing credentials for System One provider "${providerID}" (reviewer ${config.model})`,
       )
     }
-    const rawBaseURL = resolveConfigReference(generic.baseURL ?? credentials?.baseURL)
+    const rawBaseURL = generic.baseURL ?? resolveConfigReference(host?.baseURL)
     if (rawBaseURL === undefined) {
       throw new Error(
         `Missing base URL for System One provider "${providerID}" (reviewer ${config.model})`,
@@ -177,12 +151,7 @@ export function createSystemOneInvoker(
         `Invalid base URL for System One provider "${providerID}" (reviewer ${config.model})`,
       )
     }
-    if (cachedClient === undefined || cachedKey !== apiKey || cachedBaseURL !== baseURL) {
-      cachedClient = buildClient(apiKey, baseURL)
-      cachedKey = apiKey
-      cachedBaseURL = baseURL
-    }
-    return invokeWith(cachedClient)(state, signal)
+    return invokeWith(buildClient(apiKey, baseURL))(state, signal)
   }
 }
 
@@ -207,8 +176,11 @@ export class SystemOneReviewerBackend {
     envelope: ReviewEnvelope,
     attempt: ReviewAttempt,
     escalation: ReasoningEscalation | undefined = this.escalation,
+    resolveCredentials: ProviderCredentialResolver | undefined = this.resolveCredentials,
   ): Promise<ReviewExecutionResult> {
-    const job = this.runReview(envelope, attempt, escalation).finally(() => this.jobs.delete(job))
+    const job = this.runReview(envelope, attempt, escalation, resolveCredentials).finally(() =>
+      this.jobs.delete(job),
+    )
     this.jobs.add(job)
     return job
   }
@@ -221,6 +193,7 @@ export class SystemOneReviewerBackend {
     envelope: ReviewEnvelope,
     attempt: ReviewAttempt,
     escalation: ReasoningEscalation | undefined,
+    resolveCredentials: ProviderCredentialResolver | undefined,
   ): Promise<ReviewExecutionResult> {
     const started = performance.now()
     try {
@@ -235,7 +208,7 @@ export class SystemOneReviewerBackend {
         untrustedEvidence: evidence.text,
       }
       const response = await attempt.wait(
-        (this.invoke ?? createSystemOneInvoker(this.config, undefined, this.resolveCredentials))(
+        (this.invoke ?? createSystemOneInvoker(this.config, undefined, resolveCredentials))(
           state,
           attempt.signal,
         ),

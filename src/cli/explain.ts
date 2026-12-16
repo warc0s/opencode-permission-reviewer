@@ -301,6 +301,7 @@ async function runDoctor(argv: string[]): Promise<number> {
               providerID: config.systemOneProvider.providerID,
               baseURL: config.systemOneProvider.baseURL !== undefined,
               apiKeyEnv: config.systemOneProvider.apiKeyEnv !== undefined,
+              allowInsecureHTTP: config.systemOneProvider.allowInsecureHTTP === true,
             },
           }),
     },
@@ -327,7 +328,7 @@ async function runDoctor(argv: string[]): Promise<number> {
   console.error(`  model:      ${report.config.model}`)
   if (report.config.systemOneProvider !== undefined) {
     console.error(
-      `  systemOne:  provider=${report.config.systemOneProvider.providerID} baseURL=${report.config.systemOneProvider.baseURL ? "set" : "unset"} apiKeyEnv=${report.config.systemOneProvider.apiKeyEnv ? "set" : "unset"}`,
+      `  systemOne:  provider=${report.config.systemOneProvider.providerID} baseURL=${report.config.systemOneProvider.baseURL ? "set" : "unset"} apiKeyEnv=${report.config.systemOneProvider.apiKeyEnv ? "set" : "unset"}${report.config.systemOneProvider.allowInsecureHTTP ? " insecure-http=allowed" : ""}`,
     )
   }
   // The mode gates declarative rules only; the reviewer still auto-allows or denies.

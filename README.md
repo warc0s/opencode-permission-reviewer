@@ -276,8 +276,8 @@ Liquid AI key and the review follows the failure settings instead.
 
 Any OpenCode provider that speaks the typed System One API can be used as the
 reviewer. Set `model` to `<provider>/<model>` and add `systemOneProvider` with
-the same provider ID. The plugin resolves the API key and base URL from the
-OpenCode provider config, so no duplicate key is needed:
+the same provider ID. The plugin takes the API key and base URL from your global
+OpenCode config, so no duplicate key is needed:
 
 ```jsonc
 // ~/.config/opencode/permission-reviewer.jsonc
@@ -287,8 +287,8 @@ OpenCode provider config, so no duplicate key is needed:
 }
 ```
 
-Configure the provider in OpenCode as usual. V2 reads `settings.apiKey` /
-`settings.baseURL`:
+Configure the provider in your global OpenCode config; a provider defined only
+in a project is not used. V2 reads `settings.apiKey` / `settings.baseURL`:
 
 ```jsonc
 // ~/.config/opencode/opencode.jsonc
@@ -320,10 +320,12 @@ V1 reads `options.apiKey` / `options.baseURL`:
 }
 ```
 
-If the provider config does not expose a key or base URL (for example V2
-credential-store keys created through `/connect`), add fallbacks:
+To keep the reviewer endpoint out of the OpenCode config, or when that config
+exposes no key (V2 does not expose keys stored through `/connect`), set both in
+the reviewer config:
 
 ```jsonc
+// ~/.config/opencode/permission-reviewer.jsonc
 {
   "model": "acme/decision-1",
   "systemOneProvider": {
@@ -334,31 +336,27 @@ credential-store keys created through `/connect`), add fallbacks:
 }
 ```
 
-Resolution precedence:
+- `baseURL` and `apiKeyEnv` win over the OpenCode provider config, which fills in
+  whichever one is missing. A review with no key or no base URL goes to manual
+  approval. A server without authentication still needs a placeholder key.
+- The base URL must be HTTPS, or HTTP on loopback, without credentials, query, or
+  fragment; a trailing `/v1` or `/v1/systemone` is accepted. Set
+  `allowInsecureHTTP: true` only for a plain-HTTP server on a network you trust:
+  the key and the review evidence travel unencrypted.
+- The response must echo the exact model ID you configured, so use that ID rather
+  than an alias.
+- Every model under the provider ID uses the System One API. To use a chat model
+  from the same server as `escalationReviewer`, define it under another provider
+  ID.
 
-- **baseURL**: `systemOneProvider.baseURL` → OpenCode provider config base URL
-  (V2 `settings.baseURL`, V1 `options.baseURL`) → fail closed.
-- **apiKey**: OpenCode provider config key (V2 `settings.apiKey`, V1 resolved
-  provider `key` / `options.apiKey`) → `apiKeyEnv` → fail closed.
+Models differ in how confident their answers are. Tune the gates an automatic
+allow must pass in your global config, in either direction:
+`systemOneConfidenceThreshold`, `systemOneSupportingConfidenceThreshold`,
+`systemOneScopeAlignmentThreshold`, and
+`systemOneIncompleteEvidenceConfidenceThreshold`. Lower values approve more.
 
-OpenCode substitutes `{env:VAR}` at load. The plugin also resolves an exact,
-unsubstituted `{env:VAR}` from the process environment; `{file:...}` and any
-other interpolation fail closed. Base URLs are normalized: credentials, query
-strings, and fragments are rejected, HTTPS is required (loopback HTTP is allowed
-for local servers), and a trailing `/v1/systemone`, `/v1`, or slash is stripped.
-For a trusted LAN inference server that only speaks plain HTTP, set
-`allowInsecureHTTP: true`; it is an explicit opt-in and defaults to false. The
-typed response must echo the configured model ID; a different model is treated
-as an invalid decision. The deterministic allow gates are tunable:
-`systemOneSupportingConfidenceThreshold`, `systemOneScopeAlignmentThreshold`,
-and `systemOneIncompleteEvidenceConfidenceThreshold` lower the support an allow
-needs before it auto-approves.
-
-The generic provider is trusted-only: the project layer cannot set it. An
-`apiKeyEnv` naming another built-in provider's key is rejected, and a provider
-that is neither built-in nor configured throws instead of borrowing another
-provider's key. On V2, credential-store keys from `/connect` are not exposed
-through `provider.get`; use `apiKeyEnv` or provider `settings.apiKey`.
+A repository cannot set `systemOneProvider`, redirect the endpoint through its own
+`opencode.json`, or lower those gates; it can only raise them.
 
 For **Jev with selective reasoning escalation**, add a chat model already
 configured in OpenCode:
@@ -488,8 +486,8 @@ reviewer enforces and reports), cannot redirect `auditPath`, flip
 `retainReviewSessions`, `askDecisions`, or `debug`, grant `actorProfiles`, set
 `repositoryTrust: "trusted"`, downgrade a global `enforcementMode: "enforce"`,
 or relax a trusted `escalationMode: "deny"` / failure-mode deny knob /
-`confidenceThreshold` / `systemOneConfidenceThreshold` /
-`systemOneReasoningThreshold` / `riskPolicy`. Reviewer resource knobs
+`confidenceThreshold` / any `systemOne*Threshold` / `riskPolicy`. Reviewer
+resource knobs
 (`timeoutMs`, `reviewBudgetMs`, and the context budgets `maxContextChars`,
 `maxEnrichmentChars`, `transcriptMessages`, `historyMessages`,
 `maxSessionDepth`, and siblings) cannot be set by the project layer at all:

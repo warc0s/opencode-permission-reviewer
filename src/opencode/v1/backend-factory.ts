@@ -3,6 +3,8 @@ import { isSystemOneReviewerModel } from "../../config.ts"
 import { SystemOneReviewerBackend } from "../../system-one/backend.ts"
 import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
 import type { RuntimeContext } from "../types.ts"
+import { createIsolatedDirectory } from "./isolated-directory.ts"
+import { createV1ProviderCredentialResolver } from "./provider-credentials.ts"
 import { V1ReviewerBackend } from "./reviewer-backend.ts"
 
 export interface V1ReviewBackend {
@@ -42,7 +44,11 @@ export function createV1ReviewerBackend(
     secondaryConfig?.model,
     undefined,
     recordReviewerMs,
-    ctx.resolveProviderCredentials,
+    createV1ProviderCredentialResolver({
+      client: ctx.client,
+      isolatedDirectory: createIsolatedDirectory(ctx.reviewerDirectoryBase, log),
+      timeoutMs: Math.min(config.timeoutMs, 10_000),
+    }),
   )
   return {
     owns: (sessionID) => secondary?.owns(sessionID) ?? false,

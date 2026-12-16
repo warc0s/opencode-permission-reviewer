@@ -105,7 +105,6 @@ function fixture(
       assistantModeMetadata: false,
       effectivePermissions: false,
       tuiPublish: false,
-      providerCredentials: false,
     },
   } as RuntimeContext
 

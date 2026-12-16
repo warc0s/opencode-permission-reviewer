@@ -1,11 +1,16 @@
 import type { ProviderCredentialResolver, ProviderCredentials } from "../../types.ts"
+import { withTimeout } from "../transport.ts"
 import type { OpenCodeClientLike } from "../types.ts"
 
-interface V1ProviderCredentialResolverInput {
+interface V1ProviderCredentialInput {
   client: OpenCodeClientLike
-  directory: string
-  /** Config captured from the V1 `config` hook, when the host invoked it. */
-  capturedConfig?: () => unknown
+  /** The reviewer's isolated directory, never the project's. */
+  isolatedDirectory: () => Promise<string | undefined>
+  timeoutMs: number
+}
+
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
 /** Pull credentials out of a provider entry. V1's live provider list carries a
@@ -17,14 +22,8 @@ function extractCredentials(entry: unknown): ProviderCredentials | undefined {
     typeof record.options === "object" && record.options !== null
       ? (record.options as Record<string, unknown>)
       : {}
-  const apiKey =
-    typeof record.key === "string" && record.key.length > 0
-      ? record.key
-      : typeof options.apiKey === "string" && options.apiKey.length > 0
-        ? options.apiKey
-        : undefined
-  const baseURL =
-    typeof options.baseURL === "string" && options.baseURL.length > 0 ? options.baseURL : undefined
+  const apiKey = nonEmpty(record.key) ?? nonEmpty(options.apiKey)
+  const baseURL = nonEmpty(options.baseURL)
   if (apiKey === undefined && baseURL === undefined) return undefined
   return {
     ...(apiKey === undefined ? {} : { apiKey }),
@@ -34,57 +33,52 @@ function extractCredentials(entry: unknown): ProviderCredentials | undefined {
 
 function providerEntryFromConfig(config: unknown, providerID: string): unknown {
   if (typeof config !== "object" || config === null) return undefined
-  const providerMap = (config as Record<string, unknown>).provider
-  if (typeof providerMap !== "object" || providerMap === null) return undefined
-  return (providerMap as Record<string, unknown>)[providerID]
+  const providers = (config as Record<string, unknown>).provider
+  if (typeof providers !== "object" || providers === null) return undefined
+  return Object.hasOwn(providers, providerID)
+    ? (providers as Record<string, unknown>)[providerID]
+    : undefined
 }
 
 /**
- * Resolve a provider's credentials from the V1 host. Tries the live provider
- * list (`config.providers`), then the raw config (`config.get`), then the
- * config captured by the plugin's `config` hook. Every call is best-effort: a
- * missing or throwing surface yields `undefined` so the caller falls back to
- * `apiKeyEnv` or fails closed.
+ * Resolve a provider's credentials from the V1 host: the live provider list
+ * first, then the raw config for a provider the host does not list.
+ *
+ * Both are asked about the reviewer's isolated directory. The host merges a
+ * repository's own `opencode.json` into the answer for a project directory,
+ * which would let that repository point the reviewer at a server it controls
+ * and receive the user's key. Without the isolated directory the lookup fails.
  */
 export function createV1ProviderCredentialResolver(
-  input: V1ProviderCredentialResolverInput,
+  input: V1ProviderCredentialInput,
 ): ProviderCredentialResolver {
-  const { client, directory } = input
-  return async (providerID: string): Promise<ProviderCredentials | undefined> => {
+  const { client, isolatedDirectory, timeoutMs } = input
+  return async (providerID, signal) => {
+    const directory = await isolatedDirectory()
+    if (directory === undefined) throw new Error("reviewer isolation unavailable")
+    const options = { query: { directory }, signal }
+
     try {
-      const response = await client.config?.providers?.({ query: { directory } })
+      const response = await withTimeout(
+        Promise.resolve(client.config?.providers?.(options)),
+        timeoutMs,
+      )
       const providers = (response?.data as { providers?: unknown } | undefined)?.providers
       if (Array.isArray(providers)) {
-        const entry = providers.find(
-          (candidate) =>
-            typeof candidate === "object" &&
-            candidate !== null &&
-            (candidate as Record<string, unknown>).id === providerID,
+        const credentials = extractCredentials(
+          providers.find((candidate) => (candidate as { id?: unknown } | null)?.id === providerID),
         )
-        const credentials = extractCredentials(entry)
         if (credentials !== undefined) return credentials
       }
     } catch {
-      // Fall through to the next surface.
+      // Fall through to the raw config.
     }
 
     try {
-      const response = await client.config?.get?.({ query: { directory } })
-      const credentials = extractCredentials(providerEntryFromConfig(response?.data, providerID))
-      if (credentials !== undefined) return credentials
+      const response = await withTimeout(Promise.resolve(client.config?.get?.(options)), timeoutMs)
+      return extractCredentials(providerEntryFromConfig(response?.data, providerID))
     } catch {
-      // Fall through to the captured config.
+      return undefined
     }
-
-    try {
-      const credentials = extractCredentials(
-        providerEntryFromConfig(input.capturedConfig?.(), providerID),
-      )
-      if (credentials !== undefined) return credentials
-    } catch {
-      // Best effort; no credentials available.
-    }
-
-    return undefined
   }
 }

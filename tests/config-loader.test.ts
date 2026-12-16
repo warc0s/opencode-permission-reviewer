@@ -482,6 +482,64 @@ describe("config loader — trust boundary", () => {
     }
   })
 
+  test("project config can raise every confidence floor but never lower one", () => {
+    const floors = Object.keys(DEFAULT_CONFIG).filter((key) =>
+      key.toLowerCase().endsWith("threshold"),
+    ) as Array<keyof typeof DEFAULT_CONFIG>
+    expect(floors).toContain("systemOneSupportingConfidenceThreshold")
+    expect(floors).toContain("systemOneScopeAlignmentThreshold")
+    expect(floors).toContain("systemOneIncompleteEvidenceConfidenceThreshold")
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const load = (value: unknown, trusted?: Record<string, unknown>) => {
+      writeFileSync(
+        projectConfigPath(dir),
+        JSON.stringify(Object.fromEntries(floors.map((key) => [key, value]))),
+      )
+      return loadResolvedConfig(trusted, dir)
+    }
+    try {
+      mkdirSync(join(dir, ".opencode"), { recursive: true })
+      for (const value of [0, -1, null, "0", false]) {
+        const loaded = load(value)
+        for (const key of floors) expect([key, loaded[key]]).toEqual([key, DEFAULT_CONFIG[key]])
+      }
+      const trusted = Object.fromEntries(floors.map((key) => [key, 0.8]))
+      const lowered = load(0.75, trusted)
+      const raised = load(0.95, trusted)
+      for (const key of floors) {
+        expect([key, lowered[key]]).toEqual([key, 0.8])
+        expect([key, raised[key]]).toEqual([key, 0.95])
+      }
+    } finally {
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  test("global config tunes the System One gates in both directions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    const gates = [
+      "systemOneSupportingConfidenceThreshold",
+      "systemOneScopeAlignmentThreshold",
+      "systemOneIncompleteEvidenceConfidenceThreshold",
+    ] as const
+    try {
+      setGlobalConfigPathForTests(globalPath)
+      for (const value of [0.1, 0.9]) {
+        writeFileSync(
+          globalPath,
+          JSON.stringify(Object.fromEntries(gates.map((key) => [key, value]))),
+        )
+        const loaded = loadResolvedConfig(undefined, dir)
+        for (const key of gates) expect([key, loaded[key]]).toEqual([key, value])
+        expect(loaded.configDegraded).toBeUndefined()
+      }
+    } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
   test("global generic provider config is normalized", () => {
     const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
     const globalPath = join(dir, "global.jsonc")

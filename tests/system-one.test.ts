@@ -922,14 +922,59 @@ describe("generic System One provider", () => {
     }
   })
 
-  test("a generic provider without a resolver and no apiKeyEnv rejects", () => {
-    const config = genericConfig({ baseURL: "https://example.internal/api" })
-    expect(() => createSystemOneInvoker(config)).toThrow(/Missing apiKeyEnv/)
+  test("a generic provider without host credentials rejects what its settings leave out", async () => {
+    const invoke = (overrides: Record<string, unknown>) =>
+      createSystemOneInvoker(genericConfig(overrides))(state(), new AbortController().signal)
+    await expect(invoke({ baseURL: "https://example.internal/api" })).rejects.toThrow(
+      /Missing credentials/,
+    )
+    const previous = process.env.ACME_API_KEY
+    process.env.ACME_API_KEY = "env-acme-key"
+    try {
+      await expect(invoke({ apiKeyEnv: "ACME_API_KEY" })).rejects.toThrow(/Missing base URL/)
+    } finally {
+      if (previous === undefined) delete process.env.ACME_API_KEY
+      else process.env.ACME_API_KEY = previous
+    }
   })
 
-  test("a generic provider without a resolver and no baseURL rejects", () => {
-    const config = genericConfig({ apiKeyEnv: "ACME_API_KEY" })
-    expect(() => createSystemOneInvoker(config)).toThrow(/Missing baseURL/)
+  test("explicit reviewer settings win and skip the host lookup", async () => {
+    const previous = process.env.ACME_API_KEY
+    process.env.ACME_API_KEY = "env-acme-key"
+    try {
+      let lookups = 0
+      const calls: Array<{ url: string; init: RequestInit }> = []
+      const invoke = (overrides: Record<string, unknown>) =>
+        createSystemOneInvoker(
+          genericConfig(overrides),
+          async (url, init) => {
+            calls.push({ url: String(url), init: init ?? {} })
+            return Response.json(rawResponse("decision-1"))
+          },
+          async () => {
+            lookups++
+            return { apiKey: "host-key", baseURL: "https://host.internal/api" }
+          },
+        )(state(), new AbortController().signal)
+      const sent = () => {
+        const call = calls.at(-1)!
+        return [call.url, new Headers(call.init.headers).get("authorization")]
+      }
+
+      await invoke({ apiKeyEnv: "ACME_API_KEY", baseURL: "https://example.internal/api" })
+      expect(lookups).toBe(0)
+      expect(sent()).toEqual(["https://example.internal/api/v1/systemone", "Bearer env-acme-key"])
+
+      await invoke({ baseURL: "https://example.internal/api" })
+      expect(sent()).toEqual(["https://example.internal/api/v1/systemone", "Bearer host-key"])
+
+      await invoke({ apiKeyEnv: "ACME_API_KEY" })
+      expect(sent()).toEqual(["https://host.internal/api/v1/systemone", "Bearer env-acme-key"])
+      expect(lookups).toBe(2)
+    } finally {
+      if (previous === undefined) delete process.env.ACME_API_KEY
+      else process.env.ACME_API_KEY = previous
+    }
   })
 
   test("rejects when no base URL is available", async () => {
@@ -979,6 +1024,19 @@ describe("generic System One provider", () => {
     expect(parseSystemOneReview(rawResponse("decision-1"), config)?.decision.outcome).toBe("allow")
     expect(parseSystemOneReview(rawResponse("decision-2"), config)).toBeUndefined()
     expect(parseSystemOneReview(rawResponse("jev-1.13"), config)).toBeUndefined()
+  })
+
+  test("a built-in route keeps its own echo check when its endpoint is overridden", () => {
+    const parse = (model: string, providerID: string, echo: string) =>
+      parseSystemOneReview(
+        rawResponse(echo),
+        resolveConfig({ model, systemOneProvider: { providerID } }),
+      )?.decision.outcome
+    expect(parse("opencode/jev-latest", "opencode", "jev-1.13")).toBe("allow")
+    expect(parse("opencode/jev-latest", "opencode", "other-1")).toBeUndefined()
+    expect(parse("commandcode/typesafe/jev", "commandcode", "typesafe/jev")).toBe("allow")
+    expect(parse("commandcode/acme/decision", "commandcode", "acme/decision")).toBe("allow")
+    expect(parse("commandcode/acme/decision", "commandcode", "typesafe/jev")).toBeUndefined()
   })
 
   test("configurable gates allow a low-risk allow with weaker support", () => {

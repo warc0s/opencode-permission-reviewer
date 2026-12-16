@@ -141,6 +141,17 @@ export function projectConfigPath(directory: string): string {
   return join(directory, ".opencode", "permission-reviewer.jsonc")
 }
 
+/** Confidence floors that gate an automatic decision. A higher value is always
+ *  stricter, so the project layer may raise them but never lower them. */
+const CONFIDENCE_FLOOR_KEYS = [
+  "confidenceThreshold",
+  "systemOneConfidenceThreshold",
+  "systemOneReasoningThreshold",
+  "systemOneSupportingConfidenceThreshold",
+  "systemOneScopeAlignmentThreshold",
+  "systemOneIncompleteEvidenceConfidenceThreshold",
+] as const
+
 /** Fields managed by the trust boundary. For these, the boundary's output is
  *  final: the project layer may only tighten them against the trusted
  *  baseline (which already includes inline), and a later inline value must not
@@ -148,10 +159,8 @@ export function projectConfigPath(directory: string): string {
  *  applies and inline (trusted, most specific) wins over the project. The
  *  reviewer resource knobs (timeouts, context budgets) are the strictest
  *  case: the project cannot set them at all, in either direction. */
-const TRUST_BOUNDARY_KEYS = new Set([
-  "confidenceThreshold",
-  "systemOneConfidenceThreshold",
-  "systemOneReasoningThreshold",
+const TRUST_BOUNDARY_KEYS = new Set<string>([
+  ...CONFIDENCE_FLOOR_KEYS,
   "audit",
   "auditPath",
   "model",
@@ -426,11 +435,7 @@ function mergeWithTrustBoundary(
   // values (including null) are ignored so they cannot reset a trusted floor.
   // Confidence floors guard the decision gate and are monotonic hardening:
   // a stricter threshold is always safer, so the project may add one.
-  for (const key of [
-    "confidenceThreshold",
-    "systemOneConfidenceThreshold",
-    "systemOneReasoningThreshold",
-  ] as const) {
+  for (const key of CONFIDENCE_FLOOR_KEYS) {
     if (hasKey(clamped, key)) {
       if (typeof clamped[key] !== "number" || !Number.isFinite(clamped[key])) {
         delete clamped[key]

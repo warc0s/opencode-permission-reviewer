@@ -7,7 +7,7 @@ import type {
 } from "@typesafe-ai/sdk"
 import type { ReviewDecision, ReviewExecutionResult, ReviewerConfig } from "../types.ts"
 import { enforceDecision } from "../decision.ts"
-import { splitModel } from "../config.ts"
+import { isSystemOneReviewerModel, splitModel } from "../config.ts"
 
 export const SYSTEM_ONE_SPEC_VERSION = "system-one-1"
 
@@ -249,15 +249,17 @@ export function parseSystemOneReview(
   } catch {
     return
   }
-  // A configured generic provider echoes its own model ID; built-in Liquid and
-  // Baseten routes echo the configured model ID; Command Code echoes
-  // `typesafe/jev`. Other providers keep the Jev model-name check.
-  const generic = config.systemOneProvider?.providerID === providerID
+  // A model reached through the generic provider echoes its own ID, and so do
+  // the built-in Liquid and Baseten routes; Command Code echoes `typesafe/jev`.
+  // Built-in Jev routes keep the Jev model-name check, because they may answer
+  // with a more specific version, even when their endpoint is overridden.
+  const generic =
+    config.systemOneProvider?.providerID === providerID && !isSystemOneReviewerModel(config.model)
   const expectedModel =
-    providerID === "commandcode"
-      ? "typesafe/jev"
-      : providerID === "liquid-ai" || providerID === "baseten" || generic
-        ? modelID
+    generic || providerID === "liquid-ai" || providerID === "baseten"
+      ? modelID
+      : providerID === "commandcode"
+        ? "typesafe/jev"
         : undefined
   if (
     typeof raw.model !== "string" ||

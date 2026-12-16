@@ -21,7 +21,6 @@ describe("capability detection", () => {
     expect(caps.assistantAgentMetadata).toBe(false)
     expect(caps.assistantModeMetadata).toBe(false)
     expect(caps.effectivePermissions).toBe(false)
-    expect(caps.providerCredentials).toBe(false)
   })
 
   test("v2-generation client is detected", () => {
@@ -37,7 +36,6 @@ describe("capability detection", () => {
     expect(caps.rawAuthenticatedTransport).toBe(false)
     expect(caps.assistantAgentMetadata).toBe(true)
     expect(caps.effectivePermissions).toBe(true)
-    expect(caps.providerCredentials).toBe(false)
   })
 
   test("a client with nothing relevant degrades all-false", () => {
@@ -51,17 +49,7 @@ describe("capability detection", () => {
       assistantModeMetadata: false,
       effectivePermissions: false,
       tuiPublish: false,
-      providerCredentials: false,
     })
-  })
-
-  test("provider credential surfaces are detected", () => {
-    expect(
-      probeCapabilities({ config: { providers: () => Promise.resolve({}) } }).providerCredentials,
-    ).toBe(true)
-    expect(
-      probeCapabilities({ config: { get: () => Promise.resolve({}) } }).providerCredentials,
-    ).toBe(true)
   })
 
   test("null/undefined client never throws", () => {

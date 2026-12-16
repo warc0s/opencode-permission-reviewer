@@ -3,7 +3,6 @@ import type { OpenCodeCapabilities, PermissionReplyInput, RawTransport } from ".
 import { probeCapabilities } from "./capability-detection.ts"
 import { createReplyTransport } from "./reply-transport.ts"
 import { assertV1Host } from "./host-guard.ts"
-import { createV1ProviderCredentialResolver } from "./v1/provider-credentials.ts"
 import type { OpenCodeClientLike, RuntimeContext } from "./types.ts"
 
 interface V1ServerInput {
@@ -37,11 +36,7 @@ interface ReplyOptions {
  * (which throws when no safe reply channel exists, so the plugin never runs
  * with an unauthenticated client).
  */
-export function createV1Adapter(
-  input: V1ServerInput,
-  logger?: Logger,
-  capturedConfig?: () => unknown,
-): RuntimeContext {
+export function createV1Adapter(input: V1ServerInput, logger?: Logger): RuntimeContext {
   assertV1Host(input.client)
   const transport = (input.client as { _client?: RawTransport })._client
   if (!transport?.post) {
@@ -61,11 +56,6 @@ export function createV1Adapter(
   })
 
   const client = input.client as unknown as OpenCodeClientLike
-  const resolveProviderCredentials = createV1ProviderCredentialResolver({
-    client,
-    directory: input.directory,
-    ...(capturedConfig === undefined ? {} : { capturedConfig }),
-  })
 
   // Permission reply is delegated to the isolated transport. The typed v1
   // method (postSessionIdPermissionsPermissionId) does not carry the feedback
@@ -111,7 +101,6 @@ export function createV1Adapter(
     capabilities,
     permissionReply,
     publishUiStatus,
-    resolveProviderCredentials,
     directory: input.directory,
     worktree: input.worktree,
   }

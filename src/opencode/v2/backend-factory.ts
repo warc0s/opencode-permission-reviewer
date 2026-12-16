@@ -4,7 +4,7 @@ import type { ReviewAttempt } from "../../core/review-attempt.ts"
 import { isSystemOneReviewerModel } from "../../config.ts"
 import { SystemOneReviewerBackend } from "../../system-one/backend.ts"
 import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
-import { createV2ProviderCredentialResolver } from "./provider-credentials.ts"
+import { createV2ProviderCredentials } from "./provider-credentials.ts"
 import { V2ReviewerBackend } from "./reviewer-backend.ts"
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]
@@ -37,14 +37,8 @@ export function createV2ReviewerBackend(context: Context, config: ReviewerConfig
     return new V2ReviewerBackend(context, config)
   const secondaryConfig = escalationConfig(config)
   const secondary = secondaryConfig ? new V2ReviewerBackend(context, secondaryConfig) : undefined
-  const primary = new SystemOneReviewerBackend(
-    config,
-    undefined,
-    secondaryConfig?.model,
-    undefined,
-    undefined,
-    createV2ProviderCredentialResolver(context),
-  )
+  const primary = new SystemOneReviewerBackend(config, undefined, secondaryConfig?.model)
+  const credentials = createV2ProviderCredentials()
   return {
     owns: (sessionID) => secondary?.owns(sessionID) ?? false,
     review: (envelope, attempt, client) =>
@@ -52,12 +46,13 @@ export function createV2ReviewerBackend(context: Context, config: ReviewerConfig
         envelope,
         attempt,
         secondary ? (value, current) => secondary.review(value, current, client) : undefined,
+        credentials.resolver(client),
       ),
     waitForIdle: async () => {
       await Promise.all([primary.waitForIdle(), secondary?.waitForIdle()])
     },
     dispose: async () => {
-      await Promise.all([primary.waitForIdle(), secondary?.dispose()])
+      await Promise.all([primary.waitForIdle(), secondary?.dispose(), credentials.dispose()])
     },
   }
 }

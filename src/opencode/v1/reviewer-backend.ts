@@ -1,6 +1,4 @@
 import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
-import { join } from "node:path"
-import { randomUUID } from "node:crypto"
 import type { RuntimeContext, ClientResponse } from "../types.ts"
 import type { ReviewAttempt } from "../../core/review-attempt.ts"
 import { buildEvidenceResult } from "../../context.ts"
@@ -16,6 +14,7 @@ import { redactSecrets } from "../../redact.ts"
 import { extractStructured, extractText, responseData, withTimeout } from "../transport.ts"
 import { applyEscalationDisposition } from "../../escalation.ts"
 import { formatFailureReason } from "../../failure-reason.ts"
+import { createIsolatedDirectory } from "./isolated-directory.ts"
 
 /**
  * Corrective instruction appended to a text-mode parse-failure retry. Text mode
@@ -33,8 +32,7 @@ const TEXT_MODE_RETRY_NOTE =
 export class V1ReviewerBackend {
   private readonly reviewerSessions = new Set<string>()
   private readonly jobs = new Set<Promise<ReviewExecutionResult>>()
-  private isolatedReviewerDirectory: string | undefined
-  private isolatedReviewerDirectoryPromise: Promise<string | undefined> | undefined
+  private readonly reviewerSessionDirectory: () => Promise<string | undefined>
   private readonly metadataCallTimeoutMs: number
   constructor(
     private readonly ctx: RuntimeContext,
@@ -43,6 +41,7 @@ export class V1ReviewerBackend {
     private readonly recordReviewerMs: (envelope: ReviewEnvelope, ms: number) => void,
   ) {
     this.metadataCallTimeoutMs = Math.min(config.timeoutMs, 10_000)
+    this.reviewerSessionDirectory = createIsolatedDirectory(ctx.reviewerDirectoryBase, log)
   }
 
   owns(sessionID: string): boolean {
@@ -57,125 +56,6 @@ export class V1ReviewerBackend {
 
   async waitForIdle(): Promise<void> {
     await Promise.allSettled([...this.jobs])
-  }
-
-  /**
-   * Resolve (and create once) the scratch directory reviewer sessions run in.
-   * The directory has no AGENTS.md/CLAUDE.md or project-supplied config, so the
-   * host only loads the user's trusted global instructions for the reviewer
-   * session. A local config plus bootstrap plugin exclude the user's global
-   * MCP servers from this location: without them the host boots a second
-   * in-process Instance that spawns every enabled server under the parent PID
-   * for the life of the session, even though the reviewer denies all tools.
-   * Returns undefined when the directory cannot be created so the caller fails
-   * into the configured reviewer-error disposition.
-   */
-  private async reviewerSessionDirectory(): Promise<string | undefined> {
-    if (this.isolatedReviewerDirectory !== undefined) return this.isolatedReviewerDirectory
-    // Share first setup across concurrent reviews. Failed setup is not cached,
-    // so a later review can retry after its isolation files become usable.
-    this.isolatedReviewerDirectoryPromise ??= this.setupReviewerSessionDirectory().then(
-      (directory) => {
-        if (directory === undefined) this.isolatedReviewerDirectoryPromise = undefined
-        else this.isolatedReviewerDirectory = directory
-        return directory
-      },
-      (error) => {
-        this.isolatedReviewerDirectoryPromise = undefined
-        throw error
-      },
-    )
-    return this.isolatedReviewerDirectoryPromise
-  }
-
-  /** Create the isolation directory and its config pair once. Any failure logs
-   *  and resolves undefined so the caller escalates rather than running outside
-   *  the isolated location. */
-  private async setupReviewerSessionDirectory(): Promise<string | undefined> {
-    try {
-      const { mkdir } = await import("node:fs/promises")
-      const { expandHome } = await import("../../audit.ts")
-      const base =
-        this.ctx.reviewerDirectoryBase ?? "~/.local/share/opencode/permission-reviewer-isolated"
-      const directory = expandHome(base)
-      await mkdir(directory, { recursive: true, mode: 0o700 })
-      const { lstat, chmod } = await import("node:fs/promises")
-      if (!(await lstat(directory)).isDirectory())
-        throw new Error("reviewer isolation path is not a directory")
-      await chmod(directory, 0o700)
-      // Publish the bootstrap before the config that references it. Atomic
-      // replacements keep other backends and host processes from observing
-      // empty or partial files in this shared, persistent location.
-      //
-      // Plugins from config sources the host applies after this location's own
-      // config (OPENCODE_CONFIG_CONTENT, OPENCODE_CONFIG_DIR, the global plugin
-      // directory) run their config hooks later and could add MCP servers back.
-      // An accessor that always reads as a fresh empty object and drops writes
-      // keeps every hook's servers out, whatever the hook order.
-      await this.writeIsolatedFile(
-        join(directory, "reviewer-isolation.js"),
-        `export default async () => ({
-  config: async (cfg) => {
-    Object.defineProperty(cfg, "mcp", {
-      configurable: true,
-      enumerable: true,
-      get: () => ({}),
-      set: () => {},
-    })
-  },
-})
-`,
-      )
-      await this.writeIsolatedFile(
-        join(directory, "opencode.json"),
-        JSON.stringify({
-          $schema: "https://opencode.ai/config.json",
-          plugin: ["./reviewer-isolation.js"],
-        }),
-      )
-      return directory
-    } catch (error) {
-      this.log("could not create the isolated reviewer directory", {
-        error: error instanceof Error ? error.message : String(error),
-      })
-      return undefined
-    }
-  }
-
-  /** Replace a config file atomically without writing through an existing inode. */
-  private async writeIsolatedFile(path: string, content: string): Promise<void> {
-    const { open, constants, lstat, rename, rm } = await import("node:fs/promises")
-    const assertReplaceable = async () => {
-      const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error
-        return undefined
-      })
-      // Refuse symlinks, hardlinks, and special files before opening anything.
-      // In particular, a FIFO must not hold setup open beyond the review budget.
-      // A concurrent rename can unlink the inode while lstat is collecting
-      // its metadata. Zero links is harmless: rename never writes that inode.
-      if (existing && (!existing.isFile() || existing.nlink > 1))
-        throw new Error("reviewer isolation file is linked or not a regular file")
-    }
-    await assertReplaceable()
-    const temporary = `${path}.${randomUUID()}.tmp`
-    try {
-      const handle = await open(
-        temporary,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-        0o600,
-      )
-      try {
-        await handle.writeFile(content)
-        await handle.chmod(0o600)
-      } finally {
-        await handle.close()
-      }
-      await assertReplaceable()
-      await rename(temporary, path)
-    } finally {
-      await rm(temporary, { force: true })
-    }
   }
 
   /**

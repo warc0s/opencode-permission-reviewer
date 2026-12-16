@@ -904,7 +904,7 @@ function destinationFromTokens(tokens: ShellToken[]): string[] {
 
 /** The directory a git command acts in: its `-C` options in order, each relative
  *  to the one before. */
-function gitDirectory(cmd: ShellToken[]): string {
+export function gitDirectory(cmd: ShellToken[]): string {
   let path = "."
   for (let index = 1; index < cmd.length; index += 1) {
     const value = cmd[index]!.value

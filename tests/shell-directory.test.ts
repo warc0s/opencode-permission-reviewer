@@ -113,6 +113,8 @@ describe("capability facts by working directory", () => {
     expect(writes("cd /tmp/x && echo a > f")).toEqual(["temporary"])
     expect(writes("cd /etc && cat > f <<'EOF'\na\nEOF")).toEqual(["external"])
     expect(writes("cd sub && rm -rf data")).toEqual(["workspace"])
+    expect(writes("(echo a) > /etc/hosts")).toEqual(["external"])
+    expect(writes("cd /etc && { echo a; } > hosts")).toEqual(["external"])
     expect(writes("cd / && rm -rf work/project/dist")).toEqual(["workspace"])
     expect(writes("rm data", "/etc")).toEqual(["external"])
     expect(writes("find -delete", "/etc")).toEqual(["external"])

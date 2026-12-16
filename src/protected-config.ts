@@ -2,7 +2,8 @@ import { readlink, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
-import { mutationOperands, readOnlyToolMutation } from "./capability/bash-analyzer.ts"
+import { gitDirectory, mutationOperands, readOnlyToolMutation } from "./capability/bash-analyzer.ts"
+import { parseCommand } from "./capability/command-parser.ts"
 import { globalConfigPath } from "./config/loader.ts"
 import { statedShellWorkdir } from "./evidence/shell-workdir.ts"
 import { sourceCommand } from "./evidence/source-command.ts"
@@ -66,6 +67,8 @@ const LINKED_ENTRIES = [
 const MAX_PATHS = 2_000
 const MAX_PATH_CHARS = 4_096
 const MAX_LINKS = 8
+const PARENT_STEP = /\/\.\.(?=\/|$)/
+const MAX_SUBSTITUTION_DEPTH = 3
 
 /** Case is ignored because the default macOS and Windows filesystems do. */
 function fold(path: string): string {
@@ -85,8 +88,12 @@ async function realPathOf(path: string): Promise<string | undefined> {
   }
 }
 
-/** The path with every link of its existing part followed. */
+/** The path with every link of its existing part followed, also before `..`. */
 async function physicalPath(path: string): Promise<string> {
+  for (let up = path.search(PARENT_STEP); up >= 0; up = path.search(PARENT_STEP)) {
+    const above = dirname(await physicalPath(path.slice(0, up) || "/"))
+    path = `${above === "/" ? "" : above}${path.slice(up + 3)}` || "/"
+  }
   let existing = path
   let links = 0
   const missing: string[] = []
@@ -286,6 +293,7 @@ async function shellChanges(
   workdir: string | undefined,
   targets: ReadonlyArray<string>,
   parsed: ParsedCommand | undefined,
+  depth = 0,
 ): Promise<boolean> {
   if (/\bopencode-permission-reviewer(?:@\S+)?\s+init\b/.test(command)) return true
   if (parsed === undefined || parsed.analysisTruncated) return mentions(command, targets)
@@ -303,6 +311,17 @@ async function shellChanges(
     parsed.effective.some((words) => /^(?:alias|eval|source|\.|trap|enable)$/.test(base(words))) ||
     parsed.segments.some((segment) => segment.tokens[0]?.value === "function") ||
     /(?:^|[\s;&|])[\w-]+\s*\(\s*\)/.test(command)
+
+  // The shell also runs what a quoted word or a here-document substitutes.
+  if (depth < MAX_SUBSTITUTION_DEPTH)
+    for (const text of [
+      ...parsed.segments.flatMap((segment) => segment.tokens.map((token) => token.value)),
+      ...parsed.heredocs.filter((item) => !item.expansionDisabled).map((item) => item.bodyBounded),
+    ]) {
+      if (!/\$\(|`/.test(text) || text === command) continue
+      const inner = text.replace(/`/g, "\n")
+      if (await shellChanges(inner, undefined, targets, parseCommand(inner), depth + 1)) return true
+    }
 
   let checks = 0
   const reached = async (value: string, from: ReadonlyArray<string>, parent = false) => {
@@ -328,7 +347,11 @@ async function shellChanges(
     const prefix = segment
       .slice(0, Math.max(0, segment.length - tokens.length))
       .map((token) => token.value)
-    const from = directories[index] ?? []
+    let from = directories[index] ?? []
+    if (base(tokens) === "git") {
+      const inside = expandStart(gitDirectory(tokens))
+      from = isAbsolute(inside) ? [inside] : from.map((directory) => resolve(directory, inside))
+    }
     const plain = prefix.every(
       (word) => SHELL_KEYWORDS.has(word) || /^(?:time|timeout|nice|command|\d+[smh]?)$/.test(word),
     )
@@ -348,7 +371,7 @@ async function shellChanges(
       const { words: changed, parents } = changingArguments(tokens)
       for (const word of opaque ? words : changed) if (await named(word, from)) return true
       for (const word of parents) if (await named(word, from, true)) return true
-      if (!/^(?:git|gh|tee)$/.test(base(tokens))) acts = true
+      if (tokens.length > 0 && !/^(?:git|gh|tee)$/.test(base(tokens))) acts = true
     } else if (use === "names" && !passedOn) {
       const read =
         writes || base(tokens) === "for" || base(tokens) === "export"

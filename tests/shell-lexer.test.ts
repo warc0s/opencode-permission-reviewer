@@ -248,10 +248,35 @@ describe("shell lexer", () => {
     expect(firstExecutables("{ rm -rf /; }")).toEqual([["rm", "-rf", "/"]])
     expect(firstExecutables("(rm -rf /)")).toEqual([["rm", "-rf", "/"]])
     expect(firstExecutables("if true; then rm -rf /; fi")).toEqual([
-      ["if", "true"],
+      ["true"],
       ["rm", "-rf", "/"],
       ["fi"],
     ])
+  })
+
+  test("exposes the command after if, while, until, coproc, and function", () => {
+    for (const prefix of ["if", "while", "until", "coproc", "function f {"])
+      expect(firstExecutables(`${prefix} rm -rf /`)).toEqual([["rm", "-rf", "/"]])
+  })
+
+  test("reads ANSI-C quoting like bash", () => {
+    const words = (command: string) =>
+      lexSegments(command).map((segment) => segment.tokens.map((token) => token.value))
+    expect(words("echo $'\\'' > out; rm x")).toEqual([
+      ["echo", "'", ">", "out"],
+      ["rm", "x"],
+    ])
+    expect(words("echo $'a\\'b' $'\\x2fetc\\101\\u0042' $'\\q'")).toEqual([
+      ["echo", "a'b", "/etcAB", "\\q"],
+    ])
+    expect(words("echo $\"a b\" $$'x'")).toEqual([["echo", "a b", "$$x"]])
+  })
+
+  test("a line break after an operator keeps that operator", () => {
+    for (const operator of ["&&", "||", "|"])
+      expect(
+        lexSegments(`first ${operator}\n  second`).map((segment) => segment.precededBy),
+      ).toEqual([undefined, operator])
   })
 
   test("leaves plain executables untouched", () => {

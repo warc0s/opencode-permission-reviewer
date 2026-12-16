@@ -15,6 +15,7 @@ import { resolveActionPurpose } from "./action-purpose.ts"
 import { parseCommand } from "../capability/command-parser.ts"
 import { analyzeCapability } from "../capability/bash-analyzer.ts"
 import type { EvidenceProvider } from "../evidence/provider.ts"
+import { shellWorkdir, statedShellWorkdir } from "../evidence/shell-workdir.ts"
 import type { SshAuditSummary } from "../ssh-evidence.ts"
 import { SshEvidenceProvider } from "../evidence/ssh-provider.ts"
 import { LocalScriptEvidenceProvider } from "../evidence/local-script-provider.ts"
@@ -27,6 +28,8 @@ import {
   ScriptAnalysisRegistry,
 } from "../verified-ssh-script.ts"
 import { REVIEWER_PROMPT_VERSION } from "../policy.ts"
+import { changesProtectedConfig } from "../protected-config.ts"
+import { requestingCall, withCallWorkdir } from "./requesting-call.ts"
 
 export interface EvidenceAssemblyContext {
   client: OpenCodeClientLike | ContextReader
@@ -45,7 +48,7 @@ export interface EvidenceAssemblyContext {
  * which ssh audit summary reaches the audit record.
  */
 export async function assembleEvidence(
-  request: PermissionRequest,
+  asked: PermissionRequest,
   providers: EvidenceProvider[],
   ctx: EvidenceAssemblyContext,
 ): Promise<ReviewEnvelope> {
@@ -56,16 +59,19 @@ export async function assembleEvidence(
   const [response, intentResponse] = await withTimeout(
     Promise.all([
       reader.messages(
-        request.sessionID,
+        asked.sessionID,
         ctx.directory,
         Math.max(ctx.config.historyMessages, ctx.config.transcriptMessages * 2, 20),
       ),
-      reader.intentMessages?.(request.sessionID, ctx.directory, ctx.config.intentMessages),
+      reader.intentMessages?.(asked.sessionID, ctx.directory, ctx.config.intentMessages),
     ]),
     Math.min(ctx.config.timeoutMs, 15_000),
   )
   const messages = normalizeMessages(response)
   const intentMessages = intentResponse === undefined ? messages : normalizeMessages(intentResponse)
+
+  const call = requestingCall(asked, messages)
+  const request = withCallWorkdir(asked, call)
 
   // Resolve actor/lineage/intent. The resolver is resilient — it never throws,
   // degrading to "unknown" — so this cannot block a review.
@@ -86,6 +92,7 @@ export async function assembleEvidence(
         actor.lineage.origin === "unknown" ? request.sessionID : actor.lineage.rootSessionID,
         configFingerprint({ config: ctx.config, prompt: REVIEWER_PROMPT_VERSION }),
         ctx.scriptRegistry ?? new ScriptAnalysisRegistry(),
+        await shellWorkdir(request, ctx.directory),
       )
     : undefined
 
@@ -103,12 +110,25 @@ export async function assembleEvidence(
     if (command.trim()) {
       try {
         parsed = parseCommand(command)
-        capability = analyzeCapability(parsed, ctx.directory, ctx.worktree)
+        capability = analyzeCapability(
+          parsed,
+          ctx.directory,
+          ctx.worktree,
+          statedShellWorkdir(request, ctx.directory) ?? null,
+        )
       } catch {
         // Static analysis is best-effort; absence is non-fatal.
       }
     }
   }
+
+  const protectedConfig = await changesProtectedConfig(request, {
+    directory: ctx.directory,
+    worktree: ctx.worktree,
+    parsed,
+    call,
+    // A failed check must not look like a harmless request.
+  }).catch(() => true)
 
   const contextMs = performance.now() - contextStart
 
@@ -196,6 +216,7 @@ export async function assembleEvidence(
     ...(verifiedScript === undefined ? {} : { verifiedScript }),
     sshAudit,
     ...(preflightDenial === undefined ? {} : { preflightDenial }),
+    ...(protectedConfig ? { protectedConfig } : {}),
     actor: actor.actor,
     lineage: actor.lineage,
     intent: actor.intent,

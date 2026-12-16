@@ -1,9 +1,13 @@
-import { basename, dirname, join, resolve } from "node:path"
-import { lstat, realpath, stat } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
+import { lstat } from "node:fs/promises"
 import type { PermissionRequest } from "./types.ts"
-import { sourceCommand } from "./evidence/source-command.ts"
-import { includeEvidenceFile, shellCommandSegmentsWithDirectory } from "./ssh-evidence.ts"
+import {
+  includeEvidenceFile,
+  requestCommandSegments,
+  shellCommandSegmentsWithDirectory,
+} from "./ssh-evidence.ts"
 import { enrichLocalScriptEvidence } from "./local-script-evidence.ts"
+import { evidenceJson } from "./evidence/serialize.ts"
 import { effectiveCommands } from "./shell-lexer.ts"
 
 const MANAGERS = new Set(["bun", "npm", "pnpm", "yarn"])
@@ -37,6 +41,20 @@ interface ManifestEvidence {
   status: ScriptRecord["status"]
 }
 
+/** Options that choose another directory or workspace, so the script may come
+ *  from a manifest other than the nearest one. */
+const SELECTION_OPTION =
+  /^(?:--(?:cwd|dir|prefix|workspace|workspaces|workspace-root|include-workspace-root|filter|recursive)|-F|-C|-ws?)(?:=|$)/
+const SELECTION_VALUE_OPTIONS = new Set([
+  "--cwd",
+  "--dir",
+  "--prefix",
+  "--workspace",
+  "--filter",
+  "-F",
+  "-C",
+])
+
 function invocation(tokens: string[]): ScriptInvocation | undefined {
   const manager = basename(tokens[0] ?? "")
   if (!MANAGERS.has(manager)) return
@@ -45,9 +63,9 @@ function invocation(tokens: string[]): ScriptInvocation | undefined {
   const skipOptions = () => {
     while (tokens[cursor]?.startsWith("-")) {
       const option = tokens[cursor++]!
-      if (/^(?:--(?:cwd|prefix|workspace|workspaces|filter)|-F|-C)(?:=|$)/.test(option))
-        ambiguous = true
-      if (["--cwd", "--prefix", "--workspace", "--filter", "-F", "-C"].includes(option)) cursor++
+      if (SELECTION_OPTION.test(option) || (manager === "pnpm" && option === "-r")) ambiguous = true
+      // `-w` names a workspace in npm and is a plain flag in pnpm.
+      if (SELECTION_VALUE_OPTIONS.has(option) || (manager === "npm" && option === "-w")) cursor++
     }
   }
   skipOptions()
@@ -70,6 +88,13 @@ function invocation(tokens: string[]): ScriptInvocation | undefined {
     /\.[cm]?[jt]sx?$/.test(script)
   )
     return
+  // npm reads its own options anywhere before `--`.
+  if (manager === "npm") {
+    const rest = tokens.slice(cursor + 1)
+    const end = rest.indexOf("--")
+    if ((end < 0 ? rest : rest.slice(0, end)).some((token) => SELECTION_OPTION.test(token)))
+      ambiguous = true
+  }
   return {
     manager,
     script,
@@ -77,31 +102,6 @@ function invocation(tokens: string[]): ScriptInvocation | undefined {
     ...(ambiguous
       ? { unresolved: "runtime directory or workspace selection is not resolved" }
       : {}),
-  }
-}
-
-/** The directory the host runs the shell command in. A relative workdir resolves
- *  against the session directory, as the host does. Another workdir is followed to
- *  its real path, because package managers search parent manifests physically. A
- *  workdir that is not an existing directory is undefined, so another directory's
- *  manifest is never reported as the target. */
-async function shellWorkdir(
-  request: PermissionRequest,
-  directory: string,
-): Promise<string | undefined> {
-  const input = request.metadata.toolInput
-  if (typeof input !== "object" || input === null || Array.isArray(input)) return directory
-  const workdir = (input as Record<string, unknown>).workdir
-  if (workdir === undefined || (typeof workdir === "string" && workdir.trim() === ""))
-    return directory
-  if (typeof workdir !== "string" || workdir.includes("\0")) return
-  const resolved = resolve(directory, workdir)
-  if (resolved === resolve(directory)) return directory
-  try {
-    const real = await realpath(resolved)
-    return (await stat(real)).isDirectory() ? real : undefined
-  } catch {
-    return
   }
 }
 
@@ -285,6 +285,10 @@ export async function enrichPackageScriptEvidence(
         Math.min(maxChars, 8_000),
       )
       if (local.text) record.referencedCode = local.text
+      if (local.truncated) {
+        record.status = "truncated"
+        record.reason = "a referenced script is shown only in part"
+      }
       for (const segment of shellCommandSegmentsWithDirectory(command, pkgDirectory)) {
         for (const child of calls(segment.tokens)) await visit(child, segment.directory, depth + 1)
       }
@@ -292,31 +296,22 @@ export async function enrichPackageScriptEvidence(
     active.delete(key)
   }
   // The workdir only selects the starting manifest; reads stay within the approved roots.
-  const workdir = await shellWorkdir(request, directory)
-  for (const segment of shellCommandSegmentsWithDirectory(
-    sourceCommand(request),
-    workdir ?? directory,
-  )) {
-    for (const call of calls(segment.tokens))
-      await visit(call, workdir === undefined ? undefined : segment.directory, 0)
+  for (const segment of await requestCommandSegments(request, directory)) {
+    for (const call of calls(segment.tokens)) await visit(call, segment.directory, 0)
   }
   if (records.length === 0) return { text: "" }
   const serialize = () =>
-    JSON.stringify(
-      {
-        coverage:
-          "manifest definitions and literal local calls only; imported code and runtime configuration may add effects",
-        status:
-          records.length >= MAX_SCRIPT_RECORDS ||
-          records.some((record) => record.status !== "included")
-            ? "partial"
-            : "included",
-        ...(records.length >= MAX_SCRIPT_RECORDS ? { expansionLimitReached: true } : {}),
-        records,
-      },
-      null,
-      2,
-    )
+    evidenceJson({
+      coverage:
+        "manifest definitions and literal local calls only; imported code and runtime configuration may add effects",
+      status:
+        records.length >= MAX_SCRIPT_RECORDS ||
+        records.some((record) => record.status !== "included")
+          ? "partial"
+          : "included",
+      ...(records.length >= MAX_SCRIPT_RECORDS ? { expansionLimitReached: true } : {}),
+      records,
+    })
   let text = serialize()
   // Drop whole records before shortening a record, retaining explicit gaps.
   while (text.length > maxChars && records.length > 1) {

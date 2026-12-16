@@ -258,6 +258,9 @@ Team, or Provider; the Go plan has no Provider API access. Use a Command Code
 API key from Studio in `CMD_API_KEY`. Jev is a headless decision model there,
 so it cannot be selected as an interactive Command Code chat model.
 
+Other models of the same families (`liquid-ai/d<version>` and
+`baseten/decision-models/baseten-*`) are also recognized as they are released.
+
 Liquid AI's d1 and Baseten's mammoth-1 and elephant-1 decision models use the
 same typed System One questions and the same thresholds as Jev. On the synthetic
 PRB-600 corpus, `baseten/decision-models/baseten-mammoth-27b-latest` scored
@@ -352,8 +355,9 @@ lists `models`.
 - For a new model at a provider in the table above, such as
   `baseten/<new-model>`, the provider ID is enough: its usual environment variable
   and endpoint apply.
-- The response must echo the exact model ID you configured, so use that ID rather
-  than an alias.
+- The response must name the model ID you configured, so use that ID rather than
+  an alias. A gateway may append the release date, as OpenRouter does
+  (`<model>-20261101`).
 - Every model under the provider ID uses the System One API. To use a chat model
   from the same server as `escalationReviewer`, define it under another provider
   ID.
@@ -599,7 +603,8 @@ transport **never changes the safety decision**.
    `env VAR=x rm -rf /`, `/bin/rm -rf /`, `sh -c 'rm -rf /'`, `ssh host rm -rf /`,
    and `busybox rm -rf /` are all caught. A live root glob (`rm -rf /*`) and
    redirections onto real block devices (`> /dev/sda`, `tee /dev/sda`) are
-   treated as root destruction. Wrapper nesting deeper than a fixed
+   treated as root destruction. Authenticating with a key in a request header is
+   ordinary use and goes to the reviewer. Wrapper nesting deeper than a fixed
    budget (or command lists beyond a fixed size) is not resolved: the brake
    stays quiet for what it cannot fully see, the capability analysis is marked
    partial, and automatic approval is blocked, escalating to the user instead.
@@ -637,7 +642,8 @@ transport **never changes the safety decision**.
    enforcement boundary then disposes every internal `escalate` according to
    `escalationMode` (`manual` → human; `deny` → reject with the original reason).
    V2 also denies requests invalidated by cancellation, review deadline, or
-   loss of the host event connection.
+   loss of the host event connection. Requests that can change your global
+   OpenCode configuration never reach the model: only you can approve them.
 6. V1 approvals reply `once` (never `always`); V2 approvals return `allow` from
    the evaluation hook. Both continue **silently** if the host applies the
    decision: the
@@ -692,19 +698,21 @@ by itself** (one narrow deterministic exception exists for SSH, below).
   stage a local copy and generate this form. The CLI and plugin must use the
   same installed package version.
 
-- **Local interpreter commands** (Python, Node, Bun, shell, Ruby, Perl, and
-  compound commands that first activate an environment) get the same bounded
-  inspection when they name an explicit script. Inline code, modules, stdin
-  programs, dynamic paths, and remote-only SSH arguments are not misidentified
-  as local files.
+- **Local interpreter commands** (Python, Node, Bun, shell, Ruby, Perl, versioned
+  names such as `python3.12`, and compound commands that first activate an
+  environment) get the same bounded inspection when they name an explicit
+  script, including preloaded files and `node --test` files. Inline code,
+  modules, stdin programs, dynamic paths, and remote-only SSH arguments are not
+  misidentified as local files. When several scripts do not fit the evidence
+  limit, each keeps its beginning and end and is marked as truncated.
 - **Package scripts** (`bun run`, `npm run`, `pnpm run`, and `yarn run`) include
   the selected manifest definition, defined conditional lifecycle hooks, and
   bounded literal calls to other local scripts. Inspection never executes
   package code. Cycles, unsupported workspace selection, unavailable files,
   and expansion limits remain explicit gaps. Running a local script reports
   possible network access rather than an observed network operation.
-- **Git operations** (`add`, `commit`, `checkout`, `restore`, `rm`, `merge`,
-  `rebase`, and `stash`) get a
+- **Git operations** (`add`, `commit`, `checkout`, `restore`, `switch`, `reset`,
+  `clean`, `rm`, `merge`, `rebase`, and `stash`) get a
   read-only pre-command snapshot: current branch, files already staged before
   the command, unstaged/untracked files, planned targets, unresolved
   shell-expanded paths, and a bounded numstat for changes that would be
@@ -715,7 +723,8 @@ by itself** (one narrow deterministic exception exists for SSH, below).
   snapshot and neutralized with config overrides (including dotted names); if
   the configuration cannot be fully verified — too many filters, or the config
   scan itself fails — the snapshot is withheld rather than risk executing
-  repository-configured commands. Verification and inspection are still two
+  repository-configured commands. Snapshots do not look inside submodules, which
+  have their own configuration. Verification and inspection are still two
   distinct moments: a filter configured between them is a residual race the
   snapshot does not claim to eliminate.
   Merge snapshots identify the in-progress merge index and unresolved paths.
@@ -728,8 +737,9 @@ by itself** (one narrow deterministic exception exists for SSH, below).
   inspection commands make the snapshot unavailable.
 
 Only regular text files inside the working directory, the worktree, or
-`/tmp/opencode` can be included. A `cd` inside the reviewed command can move
-the resolution base for relative paths, but it never mints new approved roots:
+`/tmp/opencode` can be included. The shell tool's `workdir` and a `cd` inside the
+reviewed command can move the resolution base for relative paths, but they never
+mint new approved roots:
 `cd /outside && python x.py` resolves in `/outside` and stays blocked. Git
 state inspection is contained to the same roots: a `cd /other/repo && git …`
 or `git -C /other/repo …` yields an explicitly unavailable snapshot instead of
@@ -737,8 +747,9 @@ reading an unrelated repository. Missing, blocked, and truncated executable
 stdin is explicitly identified so the reviewer fails safe.
 
 The **only** deterministic SSH preflight rejection is an executable stdin file
-that still does not exist after a 100 ms recheck — the primary agent gets an
-actionable instruction to create it and retry. Every other SSH case (sensitive,
+that still does not exist after a 100 ms recheck, when nothing earlier in the
+command can create it. The primary agent gets an actionable instruction to create
+it and retry. Every other SSH case (sensitive,
 binary, blocked, or truncated evidence) remains a reviewer decision.
 
 ## Safety properties
@@ -767,6 +778,16 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
   (including privilege-prefixed and command-string forms such as
   `sudo rm -rf /`, `sh -c 'rm -rf /'`, `ssh host rm -rf /`) and direct
   credential-file export before any model call.
+- **Changes to your global OpenCode configuration always go to you.** The
+  `opencode` folder in `~/.config` or `$XDG_CONFIG_HOME` holds this plugin's
+  rules as well as your plugins and providers, so no model may approve an edit to
+  it, and `escalationMode: "deny"` rejects one. File edits are matched by their
+  real path, links included. Each shell command is judged by what it does with
+  the folder: reading it, copying from it, or mentioning it in a commit message
+  is reviewed as usual. A path assembled at run time can escape this check and is
+  reviewed like any other command. Like every review, this needs OpenCode to ask:
+  with `edit` or `bash` set to `allow` the plugin never sees the request.
+  `explain` shows `protectedConfig` when the rule applies.
 - A manual reply that arrives while a review is in flight **supersedes** it: the
   reviewer stops without replying or resurrecting a UI state.
 - Approvals are silent to the primary agent (no tool-result annotation); denials

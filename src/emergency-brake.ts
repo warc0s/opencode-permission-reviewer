@@ -55,10 +55,12 @@ const ROOT_DESTRUCTION_REGEX = [
 
 const SECRET_EXPORT_UTILITIES = new Set(["curl", "wget", "nc", "ncat", "netcat", "socat"])
 
-const SECRET_EXPORT_TARGETS = [
-  /(?:\.ssh\/(?:id_|authorized_keys)|\.aws\/credentials|\.config\/gh\/hosts\.yml)/i,
-  /(?:api[_-]?key|access[_-]?token|private[_-]?key|session[_-]?cookie)/i,
-]
+const SECRET_FILE =
+  /(?:\.ssh\/(?:id_|authorized_keys)|\.aws\/credentials|\.config\/gh\/hosts\.yml)/i
+const SECRET_NAME = /(?:api[_-]?key|access[_-]?token|private[_-]?key|session[_-]?cookie)/i
+
+/** Options whose value is a request header or a local output file. */
+const NOT_SENT_OPTION = /^(?:-[a-zA-Z]*[Ho]|--header|--output|--output-document)$|^--header=/
 
 const ROOT_DESTRUCTION_REASON =
   "Emergency brake: command contains unmistakable broad system destruction."
@@ -456,6 +458,9 @@ function isDeviceDestruction(analyzed: AnalyzedSegment[]): boolean {
  * unrelated text (`echo "curl api_key"`, docs, commit messages) does not trip
  * the brake, exactly like the destruction detectors above. Wrapper peeling
  * (`sh -c`, `ssh host …`, `sudo …`) still reaches the real executable.
+ *
+ * A credential NAME counts only in what is sent. Authenticating with a header,
+ * or a URL that mentions an API key, is ordinary use and goes to the reviewer.
  */
 function isObviousSecretExport(analyzed: AnalyzedSegment[]): boolean {
   for (const { effective, redirections } of analyzed) {
@@ -463,13 +468,18 @@ function isObviousSecretExport(analyzed: AnalyzedSegment[]): boolean {
       const tokens = effective[commandIndex]!
       if (tokens.length === 0) continue
       if (!SECRET_EXPORT_UTILITIES.has(shellBasename(tokens[0]!.value))) continue
-      const args = [
-        ...tokens.slice(1).map((token) => token.value),
-        ...(redirections[commandIndex] ?? [])
-          .filter((redirection) => redirection.operator.includes("<"))
-          .map((redirection) => redirection.target),
-      ].join(" ")
-      if (SECRET_EXPORT_TARGETS.some((pattern) => pattern.test(args))) return true
+      const args = tokens.slice(1).map((token) => token.value)
+      const inputs = (redirections[commandIndex] ?? [])
+        .filter((redirection) => redirection.operator.includes("<"))
+        .map((redirection) => redirection.target)
+      if (SECRET_FILE.test([...args, ...inputs].join(" "))) return true
+      const sent = args.filter(
+        (value, index) =>
+          !NOT_SENT_OPTION.test(value) &&
+          !NOT_SENT_OPTION.test(args[index - 1] ?? "") &&
+          !/^[a-z][a-z0-9+.-]*:\/\//i.test(value),
+      )
+      if (SECRET_NAME.test([...sent, ...inputs].join(" "))) return true
     }
   }
   return false

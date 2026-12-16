@@ -106,7 +106,9 @@ describe("System One reviewer", () => {
     expect(isSystemOneReviewerModel("commandcode/typesafe/jev")).toBe(true)
     expect(isSystemOneReviewerModel("liquid-ai/d1")).toBe(true)
     expect(isSystemOneReviewerModel("liquid-ai/d1-ultra")).toBe(true)
-    expect(isSystemOneReviewerModel("liquid-ai/d1-other")).toBe(false)
+    expect(isSystemOneReviewerModel("liquid-ai/d1.3-ultra")).toBe(true)
+    expect(isSystemOneReviewerModel("liquid-ai/lfm2-8b")).toBe(false)
+    expect(isSystemOneReviewerModel("liquid-ai/d1x")).toBe(false)
     expect(isSystemOneReviewerModel("liquid/d1")).toBe(false)
     expect(isSystemOneReviewerModel("baseten/decision-models/baseten-elephant-9b-latest")).toBe(
       true,
@@ -114,6 +116,7 @@ describe("System One reviewer", () => {
     expect(isSystemOneReviewerModel("baseten/decision-models/baseten-mammoth-27b-latest")).toBe(
       true,
     )
+    expect(isSystemOneReviewerModel("baseten/decision-models/baseten-bison-1")).toBe(true)
     expect(isSystemOneReviewerModel("baseten/decision-models/other")).toBe(false)
     expect(isSystemOneReviewerModel("baseten/qwen3.5-27b")).toBe(false)
     expect(isSystemOneReviewerModel("other/decision-models/baseten-elephant-9b-latest")).toBe(false)
@@ -243,6 +246,33 @@ describe("System One reviewer", () => {
     ]) {
       expect(parseSystemOneReview({ ...valid, model: other }, config)).toBeUndefined()
     }
+  })
+
+  test("a generic provider may append the release date to the configured model", () => {
+    const model = "google/gemini-decision-1"
+    const config = resolveConfig({
+      model: `openrouter/${model}`,
+      systemOneProvider: { providerID: "openrouter" },
+    })
+    const answer = (name: string) => parseSystemOneReview({ ...response(), model: name }, config)
+    expect(answer(model)?.decision.outcome).toBe("allow")
+    expect(answer(`${model}-20261101`)?.decision.outcome).toBe("allow")
+    for (const other of [
+      `${model}-2026110`,
+      `${model}-202611011`,
+      `${model}-20261101-mini`,
+      `${model}-mini-20261101`,
+      `${model}.5-20261101`,
+      "google/gemini-decision-2-20261101",
+    ])
+      expect(answer(other)).toBeUndefined()
+    // Built-in routes still need their exact name.
+    expect(
+      parseSystemOneReview(
+        { ...response(), model: "d1-20261101" },
+        resolveConfig({ model: "liquid-ai/d1" }),
+      ),
+    ).toBeUndefined()
   })
 
   test("never sends a non-Liquid key to Liquid AI", async () => {

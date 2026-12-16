@@ -1,6 +1,6 @@
 {
   "name": "opencode-permission-reviewer",
-  "version": "2.5.5",
+  "version": "2.6.0",
   "description": "Policy-aware permission reviewer for OpenCode V1 and V2",
   "type": "module",
   "main": "./dist/index.js",
@@ -100,7 +100,12 @@
   },
   "overrides": {
     "@babel/core": "7.29.7",
-    "esbuild": "^0.28.2"
+    "cross-spawn": "7.1.2",
+    "esbuild": "^0.28.2",
+    "ip-address": "10.7.4",
+    "tar": "8.0.2",
+    "toml": "5.0.1",
+    "zod": "4.6.7"
   },
   "scripts": {
     "format": "prettier --write .",

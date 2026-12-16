@@ -7,7 +7,9 @@ import type {
   Provenanced,
   Redirection,
 } from "../types.ts"
-import { shellBasename, type ShellToken } from "../shell-lexer.ts"
+import { executableFamily, interpreterFamily } from "../evidence/interpreter-family.ts"
+import { effectiveCommandDirectories } from "../shell-directory.ts"
+import { SHELL_KEYWORDS, shellBasename, type ShellToken } from "../shell-lexer.ts"
 import { isSensitivePathToken } from "./sensitive-paths.ts"
 
 /*
@@ -126,14 +128,14 @@ const PACKAGE_MANAGERS = new Set([
 ])
 
 const PACKAGE_SUBCOMMANDS: Record<string, Set<string>> = {
-  npm: new Set(["install", "i", "add", "ci", "update", "upgrade", "run", "exec", "x"]),
-  pnpm: new Set(["install", "add", "update", "upgrade", "exec", "run", "dlx"]),
-  yarn: new Set(["add", "install", "upgrade", "remove", "run", "exec"]),
-  bun: new Set(["add", "install", "update", "upgrade", "remove", "run", "x"]),
+  npm: new Set(["install", "i", "add", "ci", "update", "up", "upgrade", "run", "exec", "x"]),
+  pnpm: new Set(["install", "i", "add", "update", "up", "upgrade", "exec", "run", "dlx"]),
+  yarn: new Set(["add", "install", "upgrade", "up", "remove", "run", "exec"]),
+  bun: new Set(["add", "a", "install", "i", "update", "upgrade", "remove", "run", "x"]),
   pip: new Set(["install", "download"]),
   pip3: new Set(["install", "download"]),
   poetry: new Set(["install", "add", "update", "upgrade"]),
-  uv: new Set(["pip install", "add", "sync"]),
+  uv: new Set(["pip install", "tool install", "add", "sync"]),
   pipx: new Set(["install", "inject", "upgrade"]),
   conda: new Set(["install", "create", "update"]),
   gem: new Set(["install", "update"]),
@@ -216,7 +218,7 @@ function isRemoteMutationOperand(value: string): boolean {
  *  destination, ln link name); `--target-directory`/`-t` names an additional
  *  destination directory everything lands under. Paths after `--` are
  *  operands like any other. */
-function mutationOperands(
+export function mutationOperands(
   base: string,
   cmd: ReadonlyArray<{ value: string }>,
 ): { sources: string[]; destinations: string[]; sawOperand: boolean } {
@@ -478,8 +480,6 @@ const CREDENTIAL_READERS = new Set([
   ".",
 ])
 
-const SHELL_KEYWORDS = new Set(["{", "}", "(", ")", "then", "else", "do", "elif", "!"])
-
 // --- helpers ----------------------------------------------------------------
 
 /** Mutating forms of executables that are otherwise treated as read-only.
@@ -496,7 +496,10 @@ interface ReadOnlyToolMutation {
  *  treated as a workspace write (the current directory). */
 const directoryFallback = "."
 
-function readOnlyToolMutation(cmd: ShellToken[], base: string): ReadOnlyToolMutation | undefined {
+export function readOnlyToolMutation(
+  cmd: ShellToken[],
+  base: string,
+): ReadOnlyToolMutation | undefined {
   if (base === "find") {
     // GNU find accepts traversal options before its search roots. In
     // particular, `-D` consumes a separate diagnostics value; treating that
@@ -528,6 +531,8 @@ function readOnlyToolMutation(cmd: ShellToken[], base: string): ReadOnlyToolMuta
       roots.push(cmd[index]!.value)
       index += 1
     }
+    // Without a root, find starts in the current directory.
+    if (roots.length === 0) roots.push(directoryFallback)
     const result: ReadOnlyToolMutation = { writeTargets: [] }
     for (; index < cmd.length; index += 1) {
       const value = cmd[index]!.value
@@ -546,6 +551,9 @@ function readOnlyToolMutation(cmd: ShellToken[], base: string): ReadOnlyToolMuta
       ? result
       : undefined
   }
+  // ripgrep runs the program given here once per file.
+  if (base === "rg" && cmd.some(({ value }) => /^--(?:pre|hostname-bin)(?:=|$)/.test(value)))
+    return { executesCode: true, writeTargets: [] }
   if (base === "sort") return sortMutation(cmd)
   if (base === "uniq") return outputOperandMutation(cmd, UNIQ_OPTIONS)
   if (base === "xxd") return outputOperandMutation(cmd, XXD_OPTIONS)
@@ -767,16 +775,51 @@ function heuristicFact(
   }
 }
 
+/** Shell builtins that run text or a file that the analyzer does not read. */
+const CODE_BUILTINS = new Set(["eval", "source", "."])
+
+/** Tools that run another program by name, and the subcommands that do it.
+ *  `null` means every invocation. */
+const PROGRAM_RUNNERS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map([
+  ["npx", null],
+  ["bunx", null],
+  ["uvx", null],
+  ["npm", new Set(["start", "restart", "stop", "run-script", "x"])],
+  ["pnpm", new Set(["dlx", "start"])],
+  ["yarn", new Set(["dlx", "start"])],
+  ["bun", new Set(["x"])],
+  ["pipx", new Set(["run"])],
+  ["uv", new Set(["run"])],
+  ["poetry", new Set(["run"])],
+  ["bundle", new Set(["exec"])],
+])
+
+/** Whether an option makes an interpreter run program text from its arguments,
+ *  beyond the spellings every interpreter shares. */
+function isInlineProgramOption(family: string, value: string): boolean {
+  if (family === "python" || family === "python3") return /^-[A-Za-z]*c/.test(value)
+  if (["node", "nodejs", "bun", "deno", "tsx", "julia"].includes(family))
+    return /^(?:-p|-pe|-E|--eval(?:=.*)?|--print(?:=.*)?)$/.test(value)
+  if (family === "perl") return /^-[acnlpstuwTUW0-7]*[eE]/.test(value)
+  if (family === "ruby") return /^-[acnlpswS0-7]*e/.test(value)
+  return family === "php" && value === "-r"
+}
+
 /** Inspect a command for an inline-code flag (`-c`, `--command`, `-e`). */
 function hasInlineCodeOption(tokens: ShellToken[]): { interpreter: string; inline: boolean } {
   if (tokens.length === 0) return { interpreter: "", inline: false }
-  const base = shellBasename(tokens[0]!.value)
+  const base = interpreterFamily(shellBasename(tokens[0]!.value))
   if (!INTERPRETERS.has(base)) return { interpreter: base, inline: false }
+  if (base === "deno" && tokens[1]?.value === "eval") return { interpreter: base, inline: true }
+  let scriptSeen = false
   for (let i = 1; i < tokens.length; i += 1) {
     const v = tokens[i]!.value
     if (v === "-c" || v === "--command" || v === "-e" || v.startsWith("--command=")) {
       return { interpreter: base, inline: true }
     }
+    // Other spellings count only before the script: after it they are its own.
+    if (!v.startsWith("-")) scriptSeen = true
+    if (!scriptSeen && isInlineProgramOption(base, v)) return { interpreter: base, inline: true }
   }
   return { interpreter: base, inline: false }
 }
@@ -808,6 +851,7 @@ function redirectionWritesPath(redirection: Redirection): boolean {
  *  always describes the stated path, not a filesystem-verified destination. */
 function classifyPath(
   target: string,
+  workingDirectory: string,
   directory: string,
   worktree: string,
 ): { temporary: boolean; workspace: boolean; external: boolean } {
@@ -819,13 +863,16 @@ function classifyPath(
   if (target === "~" || target.startsWith("~/")) {
     absolute = resolve(homedir(), target.slice(target === "~" ? 1 : 2))
   } else if (!target.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(target)) {
-    absolute = resolve(directory, target)
+    absolute = resolve(workingDirectory, target)
   } else {
     absolute = normalize(target)
   }
   const absolutePath = absolute.startsWith("/") || /^[A-Za-z]:[\\/]/.test(absolute)
   const within = (root: string) => {
     const normalizedRoot = normalize(root)
+    // The host reports `/` as the worktree of a project without Git. That names
+    // no workspace.
+    if (normalizedRoot === sep) return false
     return absolute === normalizedRoot || absolute.startsWith(`${normalizedRoot}${sep}`)
   }
   if (!absolutePath) {
@@ -853,6 +900,23 @@ function destinationFromTokens(tokens: ShellToken[]): string[] {
     else if (/^[a-z0-9.-]+\.[a-z]{2,}(:[0-9]+)?(\/[^\s]*)?$/i.test(v)) out.push(v)
   }
   return out
+}
+
+/** The directory a git command acts in: its `-C` options in order, each relative
+ *  to the one before. */
+export function gitDirectory(cmd: ShellToken[]): string {
+  let path = "."
+  for (let index = 1; index < cmd.length; index += 1) {
+    const value = cmd[index]!.value
+    if (!value.startsWith("-")) break
+    if (value !== "-C") {
+      if (value === "-c") index += 1
+      continue
+    }
+    const next = cmd[(index += 1)]?.value ?? "."
+    path = /^[/~]/.test(next) ? next : `${path}/${next}`
+  }
+  return path
 }
 
 /** Resolve a git subcommand from the token stream, skipping global git flags
@@ -990,14 +1054,46 @@ function isLiteralPathValue(value: string): boolean {
 
 // --- analyzer ---------------------------------------------------------------
 
-/** Analyze a parsed bash command and produce capability facts. */
+/** Analyze a parsed bash command and produce capability facts. Relative targets
+ *  resolve from where each command runs: `workingDirectory`, where the host
+ *  starts the shell (`null` when that is unusable), and any `cd` after it. Only
+ *  the session directory and the worktree count as the workspace. */
 export function analyzeCapability(
   parsed: ParsedCommand,
   directory: string,
   worktree: string,
+  workingDirectory: string | null = directory,
 ): CapabilityAssessment {
   const warnings: string[] = []
+  const commandDirectories = effectiveCommandDirectories(
+    parsed.segments,
+    parsed.effectiveSegments,
+    parsed.effective,
+    workingDirectory ?? undefined,
+  )
+  let unresolvedDirectory = false
+  // `directories` are those of the command being examined.
+  const classify = (target: string, directories: string[]) => {
+    const merged = { temporary: false, workspace: false, external: false }
+    const relative = !/^(?:[/&]|~(?:\/|$)|[A-Za-z]:[\\/]|$)/.test(target)
+    const unknown = relative && directories.length === 0
+    for (const base of unknown || !relative ? [workingDirectory ?? directory] : directories) {
+      const kind = classifyPath(target, base, directory, worktree)
+      merged.temporary ||= kind.temporary
+      merged.workspace ||= kind.workspace
+      merged.external ||= kind.external
+    }
+    if (unknown) {
+      // The target may be anywhere, so neither kind of write is ruled out.
+      unresolvedDirectory = true
+      merged.external = true
+    }
+    return merged
+  }
   let executesCode = false
+  // A program named by path or through a runner. It executes code, but leaves
+  // the action class to a more specific effect such as persistence.
+  let runsProgram = false
   let executesRepositoryCode = false
   let createsAdHocCode = false
   let invokesTestRunner = false
@@ -1064,9 +1160,28 @@ export function analyzeCapability(
     }
   }
 
-  for (const cmd of parsed.effective) {
+  // A wrapper can hide another (`env A=1 sudo id`), so the peeled names count
+  // wherever they stood.
+  for (const wrapper of parsed.wrappers) {
+    if (PRIVILEGE_WRAPPERS.has(wrapper)) {
+      privilegeEscalation = true
+      childProcesses = true
+    }
+    if (PERSISTENCE_WRAPPERS.has(wrapper)) {
+      persistence = true
+      childProcesses = true
+    }
+    if (SSH_TOOLS.has(wrapper)) {
+      remoteEnabled = true
+      childProcesses = true
+    }
+  }
+
+  for (const [commandIndex, cmd] of parsed.effective.entries()) {
     if (cmd.length === 0) continue
-    const base = shellBasename(cmd[0]!.value)
+    const directories = commandDirectories[commandIndex] ?? []
+    const head = cmd[0]!.value
+    const base = executableFamily(shellBasename(head))
     // A "usually read-only" executable in a mutating form (find -delete,
     // sort -o, yq -i) is a mutation: surface its effects here and disqualify
     // the read-only classification below.
@@ -1078,7 +1193,7 @@ export function analyzeCapability(
         childProcesses = true
       }
       for (const target of roMutation.writeTargets) {
-        const cls = classifyPath(target, directory, worktree)
+        const cls = classify(target, directories)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1118,6 +1233,21 @@ export function analyzeCapability(
       !PRIVILEGE_WRAPPERS.has(base)
     ) {
       sawUnknownExecutable = true
+      if (head.includes("/")) {
+        const { temporary, workspace } = classify(head, directories)
+        if (temporary || workspace) runsProgram = true
+        if (workspace) executesRepositoryCode = true
+      }
+    }
+    if (CODE_BUILTINS.has(base) && cmd.length > 1) {
+      runsProgram = true
+      if (base === "eval") createsAdHocCode = true
+      else if (classify(cmd[1]!.value, directories).workspace) executesRepositoryCode = true
+    }
+    const runner = PROGRAM_RUNNERS.get(base)
+    if (runner === null || runner?.has(cmd[1]?.value ?? "")) {
+      runsProgram = true
+      childProcesses = true
     }
 
     // Executable detection.
@@ -1128,6 +1258,16 @@ export function analyzeCapability(
       }
       const { inline } = hasInlineCodeOption(cmd)
       if (inline) createsAdHocCode = true
+      // A here-document or here-string read as the program is code written in
+      // the command itself.
+      const readsProgram = (parsed.redirections[commandIndex] ?? []).some((redirection) =>
+        redirection.operator.startsWith("<<"),
+      )
+      if (
+        readsProgram &&
+        cmd.slice(1).every(({ value }) => value.startsWith("-") || value.startsWith("<HEREDOC:"))
+      )
+        createsAdHocCode = true
       // If the interpreter targets a generated/heredoc file, it's ad-hoc code.
       for (let i = 1; i < cmd.length; i += 1) {
         const arg = cmd[i]!.value
@@ -1157,7 +1297,12 @@ export function analyzeCapability(
     if (PACKAGE_MANAGERS.has(base)) {
       const sub = cmd[1]?.value
       const subs = PACKAGE_SUBCOMMANDS[base]
-      if (subs === undefined || sub === undefined || subs.has(sub)) {
+      if (
+        subs === undefined ||
+        sub === undefined ||
+        subs.has(sub) ||
+        subs.has(`${sub} ${cmd[2]?.value ?? ""}`)
+      ) {
         invokesPackageLifecycle = true
         childProcesses = true
         networkPossible = true
@@ -1199,7 +1344,7 @@ export function analyzeCapability(
               .map((value) => value.slice(3))
           : cmd.slice(1).map((token) => token.value)
       for (const output of outputOperands) {
-        const cls = classifyPath(output, directory, worktree)
+        const cls = classify(output, directories)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1227,7 +1372,7 @@ export function analyzeCapability(
           externalWrite = true
           continue
         }
-        const cls = classifyPath(operand, directory, worktree)
+        const cls = classify(operand, directories)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1241,7 +1386,7 @@ export function analyzeCapability(
         const v = cmd[i]!.value
         if (v.startsWith("-")) continue
         anyTarget = true
-        const cls = classifyPath(v, directory, worktree)
+        const cls = classify(v, directories)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1257,7 +1402,12 @@ export function analyzeCapability(
       if (sub !== undefined && index !== undefined && gitSubcommandMutates(cmd, sub, index)) {
         gitMutation = true
         if (sub === "push") externalWrite = true
-        else workspaceWrite = true
+        else {
+          const cls = classify(gitDirectory(cmd), directories)
+          if (cls.temporary) temporaryWrite = true
+          if (cls.workspace) workspaceWrite = true
+          if (cls.external) externalWrite = true
+        }
       } else if (sub !== undefined && GIT_NETWORK_SUBCOMMANDS.has(sub)) {
         dominantClass = "network"
         classConfidence = "high"
@@ -1318,11 +1468,11 @@ export function analyzeCapability(
   }
 
   // Redirections across all commands.
-  for (const segRedirects of parsed.redirections) {
+  for (const [commandIndex, segRedirects] of parsed.redirections.entries()) {
     if (hasWriteRedirect(segRedirects)) {
       for (const r of segRedirects) {
         if (!redirectionWritesPath(r)) continue
-        const cls = classifyPath(r.target, directory, worktree)
+        const cls = classify(r.target, commandDirectories[commandIndex] ?? [])
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1331,9 +1481,10 @@ export function analyzeCapability(
   }
 
   // Heredoc that writes to a file is a write effect.
+  const redirected = new Set(parsed.redirections.flat().map((entry) => entry.target))
   for (const h of parsed.heredocs) {
-    if (h.outputTarget !== undefined) {
-      const cls = classifyPath(h.outputTarget, directory, worktree)
+    if (h.outputTarget !== undefined && !redirected.has(h.outputTarget)) {
+      const cls = classify(h.outputTarget, workingDirectory === null ? [] : [workingDirectory])
       if (cls.temporary) temporaryWrite = true
       if (cls.workspace) workspaceWrite = true
       if (cls.external) externalWrite = true
@@ -1363,6 +1514,9 @@ export function analyzeCapability(
     } else if (privilegeEscalation) {
       dominantClass = "privilege-escalation"
       classConfidence = "high"
+    } else if (runsProgram) {
+      dominantClass = "code-execution"
+      classConfidence = "medium"
     } else if (workspaceWrite) {
       dominantClass = "workspace-write"
       classConfidence = "medium"
@@ -1383,6 +1537,11 @@ export function analyzeCapability(
     }
   }
 
+  if (unresolvedDirectory) {
+    warnings.push(
+      "a relative path is used where the working directory is unresolved, so it may be outside the workspace",
+    )
+  }
   if (parsed.hasDynamicConstructs) {
     warnings.push("command contains dynamic constructs (variables, substitution, or globs)")
   }
@@ -1424,7 +1583,7 @@ export function analyzeCapability(
       confidence: classConfidence,
     },
     summary: summaryParts.join(", "),
-    executesCode: staticFact(executesCode ? true : "unknown"),
+    executesCode: staticFact(executesCode || runsProgram ? true : "unknown"),
     executesRepositoryCode: staticFact(executesRepositoryCode ? true : "unknown"),
     createsAdHocCode: staticFact(createsAdHocCode ? true : "unknown"),
     invokesExistingTestRunner: staticFact(invokesTestRunner ? true : "unknown"),

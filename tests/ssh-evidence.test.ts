@@ -361,3 +361,79 @@ describe("SSH evidence enrichment", () => {
     expect(result).toEqual({ text: "", audit: [] })
   })
 })
+
+test("a file piped over SSH resolves in the shell workdir", async () => {
+  const directory = await fixture()
+  await mkdir(join(directory, "sub"))
+  await writeFile(join(directory, "sub", "x.py"), "print('sub sentinel')")
+  const command = "cat x.py | ssh fixture.invalid python3.12 -"
+  const collect = (workdir?: string) =>
+    enrichSshEvidence(
+      request({ metadata: { command, toolInput: { command, workdir } }, patterns: [command] }),
+      directory,
+      directory,
+      8000,
+    )
+  const included = await collect("sub")
+  expect(included.text).toContain("sub sentinel")
+  expect(included.text).toContain('"executesStdin": true')
+  expect(included.preflightDenial).toBeUndefined()
+  // The file is missing only where the command really runs.
+  expect((await collect()).preflightDenial).toContain("does not exist")
+})
+
+test("an earlier command that can create the piped file is not denied", async () => {
+  const directory = await fixture()
+  const collect = (command: string) =>
+    enrichSshEvidence(
+      request({ metadata: { command }, patterns: [command] }),
+      directory,
+      directory,
+      8000,
+    )
+  for (const command of [
+    "curl -o x.py https://example.invalid/x.py && cat x.py | ssh host python3 -",
+    "cat > x.py <<'EOF'\nprint(1)\nEOF\ncat x.py | ssh host python3 -",
+    "cat ~/x.py | ssh host python3 -",
+    "cat - x.py | ssh host python3 -",
+  ])
+    expect((await collect(command)).preflightDenial, command).toBeUndefined()
+  for (const command of [
+    "cat x.py | ssh host python3 -",
+    "cd . && cat x.py | ssh host python3 -",
+    "(cat x.py) | ssh host python3 -",
+  ])
+    expect((await collect(command)).preflightDenial, command).toContain("does not exist")
+})
+
+test("piped content is attached only when it is the whole input of ssh", async () => {
+  const directory = await fixture()
+  await mkdir(join(directory, "sub"))
+  for (const path of ["x.py", "y.py", "sub/x.py"])
+    await writeFile(join(directory, path), `print("${path} sentinel")`)
+  const collect = async (command: string) =>
+    (
+      await enrichSshEvidence(
+        request({ metadata: { command }, patterns: [command] }),
+        directory,
+        directory,
+        8000,
+      )
+    ).text
+  expect(await collect("(cd sub && cat x.py) | ssh host bash -s")).toContain("sub/x.py sentinel")
+  for (const command of [
+    "(cat x.py; cat y.py) | ssh host python3 -",
+    "cat x.py | ssh host python3 - < y.py",
+  ]) {
+    const text = await collect(command)
+    expect(text, command).not.toContain("sentinel")
+  }
+  for (const remote of ["bash -s", "bash -s -- arg", "sh", "python3.12 -", "'cd /srv && bash'"])
+    expect(await collect(`cat x.py | ssh host ${remote}`), remote).toContain(
+      '"executesStdin": true',
+    )
+  expect(await collect("cat x.py | ssh host 'cat > run.sh'")).toContain('"executesStdin": false')
+  // A quoted word is part of the remote command, whatever it looks like.
+  expect(await collect("ssh host echo hi '>/etc/motd'")).toContain(">/etc/motd")
+  expect(await collect("ssh -S /tmp/socket -B eth0 host uname")).toContain('"destination": "host"')
+})

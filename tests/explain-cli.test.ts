@@ -54,6 +54,24 @@ describe("explain CLI", () => {
     }
   })
 
+  test("says when a command changes the protected configuration", async () => {
+    for (const [command, expected] of [
+      ["rm ~/.config/opencode/opencode.json", true],
+      ["cat ~/.config/opencode/opencode.json", false],
+    ] as const) {
+      const proc = Bun.spawn({
+        cmd: ["bun", "run", "src/cli/explain.ts", "--defaults"],
+        cwd: import.meta.dir + "/..",
+        stdin: new TextEncoder().encode(
+          JSON.stringify({ permission: "bash", metadata: { command } }),
+        ),
+        stdout: "pipe",
+      })
+      const result = JSON.parse(await new Response(proc.stdout).text())
+      expect("protectedConfig" in result, command).toBe(expected)
+    }
+  })
+
   test("exits 2 on invalid JSON", async () => {
     const proc = Bun.spawn({
       cmd: ["bun", "run", "src/cli/explain.ts"],

@@ -238,8 +238,10 @@ const SAFE_BASES = new Set<(typeof BASES)[number]>([
 
 /** Whether a response names the configured model. A model reached through the
  *  generic provider echoes its own ID, and so do the built-in Liquid and Baseten
- *  routes; Command Code echoes `typesafe/jev`. Built-in Jev routes may answer
- *  with a more specific version, even when their endpoint is overridden. */
+ *  routes; Command Code echoes `typesafe/jev`. A gateway behind the generic
+ *  provider may append the release date of that same model, as OpenRouter does.
+ *  Built-in Jev routes may answer with a more specific version, even when their
+ *  endpoint is overridden. */
 function matchesReviewerModel(echoed: string, config: ReviewerConfig): boolean {
   // The benchmark names its Jev profiles without a provider prefix.
   const slash = config.model.indexOf("/")
@@ -247,6 +249,8 @@ function matchesReviewerModel(echoed: string, config: ReviewerConfig): boolean {
   const modelID = config.model.slice(slash + 1)
   const generic =
     config.systemOneProvider?.providerID === providerID && !isSystemOneReviewerModel(config.model)
+  if (generic && echoed.startsWith(`${modelID}-`))
+    return /^\d{8}$/.test(echoed.slice(modelID.length + 1))
   if (generic || providerID === "liquid-ai" || providerID === "baseten") return echoed === modelID
   if (providerID === "commandcode") return echoed === "typesafe/jev"
   return /^jev(?:-|$)/.test(echoed)

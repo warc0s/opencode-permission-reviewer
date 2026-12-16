@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-16
+
 ### Added
 
-- Generic System One reviewer endpoints (#159, thanks @amrali). Set
+- Generic System One reviewer endpoints (#158, #159, thanks @amrali). Set
   `systemOneProvider: { providerID }` to use any OpenCode provider that speaks
   the typed System One API, self-hosted servers included. The base URL and API
   key come from the trusted OpenCode provider config, or from the optional
@@ -20,9 +22,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `systemOneIncompleteEvidenceConfidenceThreshold` tune the deterministic
   System One allow gates. The defaults keep the previous behavior, and project
   config can only raise them.
+- New Liquid `d*` and Baseten `decision-models/baseten-*` releases are recognized
+  as System One models without a plugin update.
+- The generic System One provider accepts an answer that appends the release date
+  to the configured model name, as OpenRouter does.
 
 ### Security
 
+- Requests that can change the global OpenCode configuration (`~/.config/opencode`
+  or `$XDG_CONFIG_HOME/opencode`) always go to the user, or are denied with
+  `escalationMode: "deny"`. Before, a reviewer approval was enough for an agent to
+  edit the reviewer's own rules, which took effect at the next start.
+- Git evidence no longer looks inside submodules. Their own configuration can set
+  a conversion filter, which ran while the request was still under review.
+- Secrets in quoted strings of scripts, SSH commands, and tool input
+  (`token = "..."`) are redacted from the reviewer evidence. Quotes were escaped
+  before the redaction rules ran, so some passed.
+- Text after an escaped quote in `$'...'` is analyzed. It was taken as part of the
+  string, which hid the rest of the command from every static check.
+- The emergency brake and the capability facts see the command after `if`,
+  `while`, `until`, `coproc`, and `function`.
 - On OpenCode V2, the isolated reviewer location moved from the system temporary
   directory to a private directory under `~/.local/share/opencode/`. OpenCode
   also applies config found in parent directories, so a file planted in `/tmp` by
@@ -30,12 +49,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A relative write counts where the command runs. After `cd /etc`, or with
+  `git -C`, it is an external write and no longer a workspace one, and an
+  uncertain directory reports both. Policy rules on `workspaceWrite` and
+  `externalWrite` can match differently.
+- `eval`, `source`, files run by path, `npx`, `uvx`, `uv run`, and similar runners
+  are reported as code execution. `sudo` and `nohup` are seen behind other
+  wrappers, and `pip3.12` or `pytest-3` like their unversioned names.
+- `explain` reads the stated `workdir` and shows when a request would go to the
+  user because it changes the global configuration.
 - The effective policy hash in audit records and `doctor` now covers the System
   One thresholds, so it differs from the one earlier versions report.
 - `doctor` lists the reasons when an invalid trusted config disables automatic
   approval.
 - Bumped `@opencode/client` to 2.5.1.
 - Verified with OpenCode V2 2.5.1, the current `latest`; V1 stays on 1.19.6.
+
+### Fixed
+
+- Local scripts, Git state, and files piped over SSH are looked up in the shell
+  tool's `workdir` instead of the session directory. A valid `cat file | ssh`
+  with a `workdir` is no longer denied because the file seems missing, and
+  relative writes are classified from that directory (#156, thanks @gragollier).
+  OpenCode V1 does not send the `workdir` with the request, so it is read from the
+  tool call.
+- Versioned interpreter names such as `python3.12`, `node22`, or `ruby3.2` get
+  the same script inspection and code-execution classification as their
+  unversioned names (#157, thanks @gragollier).
+- The emergency brake no longer rejects a request that authenticates with a key in
+  a header, such as `curl -H "X-API-Key: $API_KEY" ...`, or a URL that mentions an
+  API key. The reviewer decides; sending credentials in the request body or from a
+  file is still rejected.
+- `cat file | ssh` is not denied as missing when an earlier command creates the
+  file, and a group, a second input, or a `~` path is no longer reported as the
+  wrong file.
+- The working directory is followed through `pushd`, `cd x || exit`, conditionals,
+  groups, functions, and line breaks after `&&`.
+- The script that an interpreter runs is found after options that take a value
+  (`bash -o pipefail`, `python -W ignore`, `node --title x`). Before, the value or
+  no file could be attached. Preloaded and `node --test` files are included.
+- Scripts that do not fit the evidence limit are marked as truncated, and the ones
+  after them are no longer dropped.
+- `npm run x --prefix dir`, `-w`, `pnpm -r`, and `--dir` no longer show the script
+  of the wrong package.
+- Git evidence covers `reset`, `clean`, `switch`, and `restore` or `checkout` paths
+  without `--`, and lists push destinations before long file lists.
 
 ## [2.5.5] - 2026-12-03
 

@@ -40,6 +40,26 @@ afterEach(async () => {
 })
 
 describe("Git state evidence enrichment", () => {
+  test("the snapshot describes the repository at the shell workdir", async () => {
+    const directory = await repository()
+    const nested = await repositoryAt(join(directory, "nested"))
+    const outside = await repository()
+    await writeFile(join(nested, "nested-only.py"), "new = 1\n")
+    const command = "git commit -m change"
+    const collect = async (workdir?: string) =>
+      (
+        await enrichGitEvidence(
+          request({ metadata: { command, toolInput: { command, workdir } }, patterns: [command] }),
+          directory,
+          8000,
+        )
+      ).text
+    expect(await collect("nested")).toContain("nested-only.py")
+    expect(await collect()).not.toContain("nested-only.py")
+    expect(await collect(outside)).toContain("outside approved enrichment roots")
+    expect(await collect("missing")).toContain("working directory before Git is unresolved")
+  })
+
   test("remote Git commands and command mentions never resolve against the local repository", async () => {
     const directory = await repository()
     await git(directory, ["remote", "add", "origin", "https://local.example.invalid/project.git"])
@@ -381,7 +401,7 @@ console.log((await enrichGitEvidence(${JSON.stringify(input)}, process.cwd(), 80
       24_000,
     )
     expect(result.text).toContain('"kind": "literal"')
-    expect(result.text).toContain('"url": "https://<redacted>@example.invalid/x.git"')
+    expect(result.text).toContain('"url": "https://[REDACTED:userinfo]@example.invalid/x.git"')
     expect(result.text).not.toContain(secret)
   }, 30_000)
 
@@ -397,7 +417,7 @@ console.log((await enrichGitEvidence(${JSON.stringify(input)}, process.cwd(), 80
         directory,
         24_000,
       )
-      expect(result.text).toContain("https://<redacted>@example.invalid/x.git")
+      expect(result.text).toContain("https://[REDACTED:userinfo]@example.invalid/x.git")
       expect(result.text).not.toContain("synthetic-password-")
     }
     for (const command of [
@@ -411,7 +431,7 @@ console.log((await enrichGitEvidence(${JSON.stringify(input)}, process.cwd(), 80
         24_000,
       )
       expect(result.text).toContain('"status": "unavailable"')
-      expect(result.text).toContain("https://<redacted>@example.invalid/x.git")
+      expect(result.text).toContain("https://[REDACTED:userinfo]@example.invalid/x.git")
       expect(result.text).not.toContain("synthetic-password-")
     }
   }, 30_000)
@@ -425,7 +445,7 @@ console.log((await enrichGitEvidence(${JSON.stringify(input)}, process.cwd(), 80
       directory,
       24_000,
     )
-    expect(result.text).toContain("https://<redacted>@example.invalid/x.git")
+    expect(result.text).toContain("https://[REDACTED:userinfo]@example.invalid/x.git")
     expect(result.text).not.toContain(credential)
   }, 30_000)
 
@@ -537,5 +557,74 @@ console.log((await enrichGitEvidence(${JSON.stringify(input)}, process.cwd(), 80
     )
     expect(result.text).not.toContain("remoteTargets")
     expect(result.text).not.toContain("defaultRemotes")
+  }, 30_000)
+
+  test("inspecting a repository runs no filter that a submodule configures", async () => {
+    const directory = await repository()
+    const library = await repository()
+    await git(directory, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      library,
+      "library",
+    ])
+    await git(directory, ["commit", "-m", "add library"])
+    const marker = join(directory, "executed")
+    const submodule = join(directory, "library")
+    await writeFile(join(submodule, ".gitattributes"), "*.py filter=trap\n")
+    await git(submodule, ["config", "filter.trap.clean", `touch ${marker}; cat`])
+    await writeFile(join(submodule, "target.py"), "after = 1\n")
+    for (const command of ["git add .", "git restore library"])
+      await enrichGitEvidence(
+        request({ patterns: [command], metadata: { command } }),
+        directory,
+        24_000,
+      )
+    expect(await Bun.file(marker).exists()).toBe(false)
+  }, 30_000)
+
+  test("commands that discard work show what they would discard", async () => {
+    const directory = await repository()
+    await writeFile(join(directory, "target.py"), "after = 1\n")
+    const collect = async (command: string) =>
+      (
+        await enrichGitEvidence(
+          request({ patterns: [command], metadata: { command } }),
+          directory,
+          24_000,
+        )
+      ).text
+    for (const command of ["git restore target.py", "git checkout HEAD target.py"])
+      expect(await collect(command), command).toContain("1\\t1\\ttarget.py")
+    expect(await collect("git checkout .")).toContain("affectedTargetNumstat")
+    for (const command of ["git reset --hard", "git clean -fd", "git switch -f other"])
+      expect(await collect(command), command).toContain('"target.py"')
+    expect(await collect("git checkout feature/x")).not.toContain("affectedTargetNumstat")
+  }, 30_000)
+
+  test("an environment or path that moves Git leaves the repository unresolved", async () => {
+    const directory = await repository()
+    await mkdir(join(directory, "sub"))
+    for (const command of [
+      "export GIT_DIR=/srv/other.git; git commit -m x",
+      "GIT_WORK_TREE=/srv git add .",
+      "git -C sub/../.. add .",
+      "git -c include.path=/tmp/x push",
+    ]) {
+      const { text } = await enrichGitEvidence(
+        request({ patterns: [command], metadata: { command } }),
+        directory,
+        24_000,
+      )
+      expect(text, command).toContain('"status": "unavailable"')
+    }
+    const { text } = await enrichGitEvidence(
+      request({ patterns: ["git --namespace other add ."], metadata: {} }),
+      directory,
+      24_000,
+    )
+    expect(text).toContain('"add"')
   }, 30_000)
 })

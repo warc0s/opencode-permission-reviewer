@@ -9,15 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Generic System One reviewer endpoints. Set `systemOneProvider: { providerID }`
-  to route any OpenCode provider through the typed System One API, resolving the
-  API key and base URL from the provider config instead of a duplicate key.
-  Optional `baseURL` and `apiKeyEnv` fallbacks are supported; `{env:VAR}` is
-  resolved defensively and `{file:...}` fails closed. `allowInsecureHTTP: true`
-  opts in to plain HTTP on a trusted non-loopback host. The deterministic allow
-  gates are tunable with `systemOneSupportingConfidenceThreshold`,
-  `systemOneScopeAlignmentThreshold`, and
-  `systemOneIncompleteEvidenceConfidenceThreshold`.
+- Generic System One reviewer endpoints (#159, thanks @amrali). Set
+  `systemOneProvider: { providerID }` to use any OpenCode provider that speaks
+  the typed System One API, self-hosted servers included. The base URL and API
+  key come from the trusted OpenCode provider config, or from the optional
+  `baseURL` and `apiKeyEnv`; a repository's own OpenCode config can never
+  redirect the reviewer. `allowInsecureHTTP: true` opts in to plain HTTP on a
+  trusted non-loopback host.
+- `systemOneSupportingConfidenceThreshold`, `systemOneScopeAlignmentThreshold`,
+  and `systemOneIncompleteEvidenceConfidenceThreshold` tune the deterministic
+  System One allow gates. The defaults keep the previous behavior, and project
+  config can only raise them.
+
+### Changed
+
+- Bumped `@opencode/client` to 2.5.1.
+- Verified with OpenCode V2 2.5.1, the current `latest`; V1 stays on 1.19.6.
 
 ## [2.5.5] - 2026-12-03
 

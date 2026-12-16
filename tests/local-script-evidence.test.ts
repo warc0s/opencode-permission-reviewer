@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { enrichLocalScriptEvidence } from "../src/local-script-evidence.ts"
@@ -19,7 +19,88 @@ afterEach(async () => {
   )
 })
 
+function records(text: string): Array<Record<string, unknown>> {
+  return text === "" ? [] : JSON.parse(text.slice(text.indexOf("[")))
+}
+
 describe("local script evidence enrichment", () => {
+  test("versioned interpreter names are analyzed like their family", async () => {
+    const directory = await fixture()
+    await writeFile(join(directory, "task"), "print('versioned sentinel')")
+    const collect = async (command: string) =>
+      records(
+        (
+          await enrichLocalScriptEvidence(
+            request({ metadata: { command }, patterns: [command] }),
+            directory,
+            directory,
+            8000,
+          )
+        ).text,
+      )
+    for (const interpreter of [
+      "python3.12",
+      "python3.13t",
+      "python2.7",
+      "node22",
+      "ruby3.2",
+      "perl5.36.0",
+      "/opt/env/bin/python3.11",
+    ]) {
+      expect(await collect(`${interpreter} ./task`)).toMatchObject([
+        { interpreter: interpreter.split("/").at(-1), status: "included" },
+      ])
+    }
+    // Options keep the meaning they have for the unversioned interpreter.
+    expect(await collect("node22 --env-file ./env ./task")).toMatchObject([
+      { path: join(directory, "task") },
+    ])
+    for (const command of ["python3.12 -V ./task", "python3.12 -c 'x' ./task", "node22 -v ./task"])
+      expect(await collect(command)).toEqual([])
+    // Tools that merely start with an interpreter's name are not interpreters.
+    for (const command of ["python3.12-config ./task", "node_exporter ./task", "perldoc ./task"])
+      expect(await collect(command)).toEqual([])
+  })
+
+  test("a relative script resolves in the shell workdir without widening the read roots", async () => {
+    const directory = await fixture()
+    const outside = await fixture()
+    await mkdir(join(directory, "sub"))
+    await writeFile(join(directory, "x.py"), "print('root sentinel')")
+    await writeFile(join(directory, "sub", "x.py"), "print('sub sentinel')")
+    await writeFile(join(outside, "x.py"), "print('outside sentinel')")
+    await symlink(outside, join(directory, "link"))
+    const collect = async (workdir: unknown, command = "python3 x.py") =>
+      (
+        await enrichLocalScriptEvidence(
+          request({ metadata: { command, toolInput: { command, workdir } }, patterns: [command] }),
+          directory,
+          directory,
+          8000,
+        )
+      ).text
+
+    for (const workdir of [undefined, "", ".", directory])
+      expect(await collect(workdir)).toContain("root sentinel")
+    for (const workdir of ["sub", join(directory, "sub")])
+      expect(await collect(workdir)).toContain("sub sentinel")
+    expect(await collect("sub", "cd .. && python3 x.py")).toContain("root sentinel")
+
+    for (const workdir of [outside, "link"]) {
+      const text = await collect(workdir)
+      expect(records(text)).toMatchObject([{ status: "blocked" }])
+      expect(text).not.toContain("sentinel")
+    }
+    for (const workdir of ["missing", "x.py", 12, null, "su\0b"]) {
+      expect(records(await collect(workdir))).toMatchObject([
+        { status: "unavailable", reason: "the shell workdir is not an existing directory" },
+      ])
+    }
+    expect(await collect("missing", `python3 ${join(directory, "x.py")}`)).toContain(
+      "root sentinel",
+    )
+  })
+
   test("interpreter mentions and remote commands never attach local file contents", async () => {
     const directory = await fixture()
     await writeFile(join(directory, "task.js"), 'console.log("non-executed local sentinel")')

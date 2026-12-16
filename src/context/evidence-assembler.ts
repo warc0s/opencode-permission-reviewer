@@ -15,6 +15,7 @@ import { resolveActionPurpose } from "./action-purpose.ts"
 import { parseCommand } from "../capability/command-parser.ts"
 import { analyzeCapability } from "../capability/bash-analyzer.ts"
 import type { EvidenceProvider } from "../evidence/provider.ts"
+import { shellWorkdir, statedShellWorkdir } from "../evidence/shell-workdir.ts"
 import type { SshAuditSummary } from "../ssh-evidence.ts"
 import { SshEvidenceProvider } from "../evidence/ssh-provider.ts"
 import { LocalScriptEvidenceProvider } from "../evidence/local-script-provider.ts"
@@ -86,6 +87,7 @@ export async function assembleEvidence(
         actor.lineage.origin === "unknown" ? request.sessionID : actor.lineage.rootSessionID,
         configFingerprint({ config: ctx.config, prompt: REVIEWER_PROMPT_VERSION }),
         ctx.scriptRegistry ?? new ScriptAnalysisRegistry(),
+        await shellWorkdir(request, ctx.directory),
       )
     : undefined
 
@@ -103,7 +105,12 @@ export async function assembleEvidence(
     if (command.trim()) {
       try {
         parsed = parseCommand(command)
-        capability = analyzeCapability(parsed, ctx.directory, ctx.worktree)
+        capability = analyzeCapability(
+          parsed,
+          ctx.directory,
+          ctx.worktree,
+          statedShellWorkdir(request, ctx.directory),
+        )
       } catch {
         // Static analysis is best-effort; absence is non-fatal.
       }

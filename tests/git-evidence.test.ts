@@ -40,6 +40,26 @@ afterEach(async () => {
 })
 
 describe("Git state evidence enrichment", () => {
+  test("the snapshot describes the repository at the shell workdir", async () => {
+    const directory = await repository()
+    const nested = await repositoryAt(join(directory, "nested"))
+    const outside = await repository()
+    await writeFile(join(nested, "nested-only.py"), "new = 1\n")
+    const command = "git commit -m change"
+    const collect = async (workdir?: string) =>
+      (
+        await enrichGitEvidence(
+          request({ metadata: { command, toolInput: { command, workdir } }, patterns: [command] }),
+          directory,
+          8000,
+        )
+      ).text
+    expect(await collect("nested")).toContain("nested-only.py")
+    expect(await collect()).not.toContain("nested-only.py")
+    expect(await collect(outside)).toContain("outside approved enrichment roots")
+    expect(await collect("missing")).toContain("working directory before Git is unresolved")
+  })
+
   test("remote Git commands and command mentions never resolve against the local repository", async () => {
     const directory = await repository()
     await git(directory, ["remote", "add", "origin", "https://local.example.invalid/project.git"])

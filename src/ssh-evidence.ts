@@ -4,6 +4,7 @@ import { open, lstat, realpath, readlink } from "node:fs/promises"
 import { basename, isAbsolute, resolve, sep } from "node:path"
 import type { PermissionRequest } from "./types.ts"
 import { commandSegments, sshValueOption } from "./shell-lexer.ts"
+import { shellWorkdir } from "./evidence/shell-workdir.ts"
 import { sourceCommand } from "./evidence/source-command.ts"
 
 const O_RDONLY = typeof fsConstants.O_RDONLY === "number" ? fsConstants.O_RDONLY : 0
@@ -174,6 +175,22 @@ export function shellCommandSegmentsWithDirectory(
     else if (segment.endedBy === ")") closeSubshell()
   }
   return result
+}
+
+/** The command segments of a shell request, starting in the directory the host
+ *  runs it in. With an unusable workdir no segment has a known directory. */
+export async function requestCommandSegments(
+  request: PermissionRequest,
+  directory: string,
+): Promise<ShellCommandSegmentWithDirectory[]> {
+  const workdir = await shellWorkdir(request, directory)
+  const segments = shellCommandSegmentsWithDirectory(sourceCommand(request), workdir ?? directory)
+  if (workdir !== undefined) return segments
+  return segments.map(({ tokens, preceding }) => ({
+    tokens,
+    ...(preceding === undefined ? {} : { preceding }),
+    directoryReason: "the shell workdir is not an existing directory",
+  }))
 }
 
 function commandName(value: string): string {
@@ -498,7 +515,8 @@ function commandSignals(remoteCommand: string, hasStdin: boolean): Record<string
   return {
     stagingHint: /\bstag(?:e|ing)?\b/i.test(remoteCommand),
     productionHint: /\bprod(?:uction)?\b/i.test(remoteCommand),
-    executesStdin: hasStdin && /\b(?:python(?:3)?|bash|sh|node|ruby|perl)\s+-$/.test(remoteCommand),
+    executesStdin:
+      hasStdin && /\b(?:(?:python|node|ruby|perl)[\d.]*|bash|sh)\s+-$/.test(remoteCommand),
     secretReadHint:
       /\b(?:env|printenv)\b|(?:^|[\s/])\.env\b|\/proc\/\d+\/environ\b|(?:cat|sed|grep)\s+[^\n;]*(?:credential|secret|token|private[_-]?key)/i.test(
         remoteCommand,
@@ -556,13 +574,12 @@ export async function enrichSshEvidence(
   maxChars: number,
 ): Promise<SshEnrichmentResult> {
   if (request.permission !== "bash") return { text: "", audit: [] }
-  const command = sourceCommand(request)
 
   // Track the working directory across `cd` chains, subshell groups, and
   // pipelines (same representation the local-script and git enrichments use)
   // so a stdin source resolves where the producing command runs, not against
   // the ssh segment's directory.
-  const segments = shellCommandSegmentsWithDirectory(command, directory)
+  const segments = await requestCommandSegments(request, directory)
   const records: Array<Record<string, unknown>> = []
   const audit: SshAuditSummary[] = []
   const preflightDenials: string[] = []

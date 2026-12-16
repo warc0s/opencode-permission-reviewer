@@ -692,11 +692,11 @@ by itself** (one narrow deterministic exception exists for SSH, below).
   stage a local copy and generate this form. The CLI and plugin must use the
   same installed package version.
 
-- **Local interpreter commands** (Python, Node, Bun, shell, Ruby, Perl, and
-  compound commands that first activate an environment) get the same bounded
-  inspection when they name an explicit script. Inline code, modules, stdin
-  programs, dynamic paths, and remote-only SSH arguments are not misidentified
-  as local files.
+- **Local interpreter commands** (Python, Node, Bun, shell, Ruby, Perl, versioned
+  names such as `python3.12`, and compound commands that first activate an
+  environment) get the same bounded inspection when they name an explicit
+  script. Inline code, modules, stdin programs, dynamic paths, and remote-only
+  SSH arguments are not misidentified as local files.
 - **Package scripts** (`bun run`, `npm run`, `pnpm run`, and `yarn run`) include
   the selected manifest definition, defined conditional lifecycle hooks, and
   bounded literal calls to other local scripts. Inspection never executes
@@ -728,8 +728,9 @@ by itself** (one narrow deterministic exception exists for SSH, below).
   inspection commands make the snapshot unavailable.
 
 Only regular text files inside the working directory, the worktree, or
-`/tmp/opencode` can be included. A `cd` inside the reviewed command can move
-the resolution base for relative paths, but it never mints new approved roots:
+`/tmp/opencode` can be included. The shell tool's `workdir` and a `cd` inside the
+reviewed command can move the resolution base for relative paths, but they never
+mint new approved roots:
 `cd /outside && python x.py` resolves in `/outside` and stays blocked. Git
 state inspection is contained to the same roots: a `cd /other/repo && git …`
 or `git -C /other/repo …` yields an explicitly unavailable snapshot instead of

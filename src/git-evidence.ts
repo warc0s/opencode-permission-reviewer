@@ -3,12 +3,12 @@ import { realpath } from "node:fs/promises"
 import { promisify } from "node:util"
 import { basename, resolve } from "node:path"
 import type { PermissionRequest } from "./types.ts"
-import { sourceCommand } from "./evidence/source-command.ts"
 import { localExecutableCommand } from "./evidence/local-command.ts"
 import {
   approvedEvidenceRoots,
   isWithinRoot,
-  shellCommandSegmentsWithDirectory,
+  requestCommandSegments,
+  type ShellCommandSegmentWithDirectory,
 } from "./ssh-evidence.ts"
 
 const execFileAsync = promisify(execFile)
@@ -203,7 +203,7 @@ function gitExecutionDirectory(
   return { directory }
 }
 
-function plannedActions(command: string, directory: string): PlannedGitActions {
+function plannedActions(segments: ShellCommandSegmentWithDirectory[]): PlannedGitActions {
   const result: PlannedGitActions = {
     relevant: false,
     commit: false,
@@ -218,7 +218,7 @@ function plannedActions(command: string, directory: string): PlannedGitActions {
   const executionDirectories = new Set<string>()
   const directoryReasons = new Set<string>()
 
-  for (const segment of shellCommandSegmentsWithDirectory(command, directory)) {
+  for (const segment of segments) {
     const local = localExecutableCommand(segment.tokens)
     if (!local || basename(local.tokens[0] ?? "") !== "git") continue
     const tokens = local.tokens
@@ -961,8 +961,7 @@ export async function enrichGitEvidence(
   worktree?: string,
 ): Promise<GitEnrichmentResult> {
   if (request.permission !== "bash") return { text: "" }
-  const command = sourceCommand(request)
-  const planned = plannedActions(command, directory)
+  const planned = plannedActions(await requestCommandSegments(request, directory))
   if (!planned.relevant) return { text: "" }
   const publicPlanned = {
     ...planned,
@@ -982,8 +981,8 @@ export async function enrichGitEvidence(
     }
   }
 
-  // The planned directory comes from the reviewed command itself (`cd`,
-  // `git -C`), so it can never mint an inspection root. Git runs subprocesses
+  // The planned directory comes from the reviewed action itself (its workdir,
+  // `cd`, `git -C`), so it can never mint an inspection root. Git runs subprocesses
   // with that directory as cwd; without containment a `cd /other/repo &&`
   // prefix would inspect an unrelated repository. Only the session directory,
   // the worktree, and /tmp/opencode may be inspected, judged on real paths so

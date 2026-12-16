@@ -1,11 +1,11 @@
 import { basename, resolve } from "node:path"
 import { localExecutableCommand } from "./evidence/local-command.ts"
 import type { PermissionRequest } from "./types.ts"
-import { sourceCommand } from "./evidence/source-command.ts"
+import { interpreterFamily } from "./evidence/interpreter-family.ts"
 import {
   analyzeScriptContent,
   includeEvidenceFile,
-  shellCommandSegmentsWithDirectory,
+  requestCommandSegments,
   type FileEvidence,
 } from "./ssh-evidence.ts"
 
@@ -274,15 +274,17 @@ export async function enrichLocalScriptEvidence(
   maxChars: number,
 ): Promise<LocalScriptEnrichmentResult> {
   if (request.permission !== "bash") return { text: "" }
-  const segments = shellCommandSegmentsWithDirectory(sourceCommand(request), directory)
+  const segments = await requestCommandSegments(request, directory)
   const records: Array<Record<string, unknown>> = []
   const seen = new Set<string>()
 
   for (const segment of segments) {
     const command = localExecutableCommand(segment.tokens)?.tokens
-    if (!command || !INTERPRETERS.has(basename(command[0] ?? ""))) continue
-    const interpreter = basename(command[0]!)
-    const path = scriptPath(command, 0, interpreter)
+    if (!command) continue
+    const interpreter = basename(command[0] ?? "")
+    const family = interpreterFamily(interpreter)
+    if (!INTERPRETERS.has(family)) continue
+    const path = scriptPath(command, 0, family)
     if (!path) continue
     const key = `${interpreter}\0${segment.directory === undefined && !path.startsWith("/") ? `unresolved:${path}` : resolve(segment.directory ?? directory, path)}`
     if (seen.has(key)) continue

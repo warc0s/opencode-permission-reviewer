@@ -361,3 +361,23 @@ describe("SSH evidence enrichment", () => {
     expect(result).toEqual({ text: "", audit: [] })
   })
 })
+
+test("a file piped over SSH resolves in the shell workdir", async () => {
+  const directory = await fixture()
+  await mkdir(join(directory, "sub"))
+  await writeFile(join(directory, "sub", "x.py"), "print('sub sentinel')")
+  const command = "cat x.py | ssh fixture.invalid python3.12 -"
+  const collect = (workdir?: string) =>
+    enrichSshEvidence(
+      request({ metadata: { command, toolInput: { command, workdir } }, patterns: [command] }),
+      directory,
+      directory,
+      8000,
+    )
+  const included = await collect("sub")
+  expect(included.text).toContain("sub sentinel")
+  expect(included.text).toContain('"executesStdin": true')
+  expect(included.preflightDenial).toBeUndefined()
+  // The file is missing only where the command really runs.
+  expect((await collect()).preflightDenial).toContain("does not exist")
+})

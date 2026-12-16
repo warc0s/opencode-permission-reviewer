@@ -7,6 +7,7 @@ import type {
   Provenanced,
   Redirection,
 } from "../types.ts"
+import { interpreterFamily } from "../evidence/interpreter-family.ts"
 import { shellBasename, type ShellToken } from "../shell-lexer.ts"
 import { isSensitivePathToken } from "./sensitive-paths.ts"
 
@@ -770,7 +771,7 @@ function heuristicFact(
 /** Inspect a command for an inline-code flag (`-c`, `--command`, `-e`). */
 function hasInlineCodeOption(tokens: ShellToken[]): { interpreter: string; inline: boolean } {
   if (tokens.length === 0) return { interpreter: "", inline: false }
-  const base = shellBasename(tokens[0]!.value)
+  const base = interpreterFamily(shellBasename(tokens[0]!.value))
   if (!INTERPRETERS.has(base)) return { interpreter: base, inline: false }
   for (let i = 1; i < tokens.length; i += 1) {
     const v = tokens[i]!.value
@@ -808,6 +809,7 @@ function redirectionWritesPath(redirection: Redirection): boolean {
  *  always describes the stated path, not a filesystem-verified destination. */
 function classifyPath(
   target: string,
+  workingDirectory: string,
   directory: string,
   worktree: string,
 ): { temporary: boolean; workspace: boolean; external: boolean } {
@@ -819,7 +821,7 @@ function classifyPath(
   if (target === "~" || target.startsWith("~/")) {
     absolute = resolve(homedir(), target.slice(target === "~" ? 1 : 2))
   } else if (!target.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(target)) {
-    absolute = resolve(directory, target)
+    absolute = resolve(workingDirectory, target)
   } else {
     absolute = normalize(target)
   }
@@ -990,12 +992,16 @@ function isLiteralPathValue(value: string): boolean {
 
 // --- analyzer ---------------------------------------------------------------
 
-/** Analyze a parsed bash command and produce capability facts. */
+/** Analyze a parsed bash command and produce capability facts. Relative targets
+ *  resolve from `workingDirectory`, where the host starts the command; only the
+ *  session directory and the worktree count as the workspace. */
 export function analyzeCapability(
   parsed: ParsedCommand,
   directory: string,
   worktree: string,
+  workingDirectory: string = directory,
 ): CapabilityAssessment {
+  const classify = (target: string) => classifyPath(target, workingDirectory, directory, worktree)
   const warnings: string[] = []
   let executesCode = false
   let executesRepositoryCode = false
@@ -1066,7 +1072,7 @@ export function analyzeCapability(
 
   for (const cmd of parsed.effective) {
     if (cmd.length === 0) continue
-    const base = shellBasename(cmd[0]!.value)
+    const base = interpreterFamily(shellBasename(cmd[0]!.value))
     // A "usually read-only" executable in a mutating form (find -delete,
     // sort -o, yq -i) is a mutation: surface its effects here and disqualify
     // the read-only classification below.
@@ -1078,7 +1084,7 @@ export function analyzeCapability(
         childProcesses = true
       }
       for (const target of roMutation.writeTargets) {
-        const cls = classifyPath(target, directory, worktree)
+        const cls = classify(target)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1199,7 +1205,7 @@ export function analyzeCapability(
               .map((value) => value.slice(3))
           : cmd.slice(1).map((token) => token.value)
       for (const output of outputOperands) {
-        const cls = classifyPath(output, directory, worktree)
+        const cls = classify(output)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1227,7 +1233,7 @@ export function analyzeCapability(
           externalWrite = true
           continue
         }
-        const cls = classifyPath(operand, directory, worktree)
+        const cls = classify(operand)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1241,7 +1247,7 @@ export function analyzeCapability(
         const v = cmd[i]!.value
         if (v.startsWith("-")) continue
         anyTarget = true
-        const cls = classifyPath(v, directory, worktree)
+        const cls = classify(v)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1322,7 +1328,7 @@ export function analyzeCapability(
     if (hasWriteRedirect(segRedirects)) {
       for (const r of segRedirects) {
         if (!redirectionWritesPath(r)) continue
-        const cls = classifyPath(r.target, directory, worktree)
+        const cls = classify(r.target)
         if (cls.temporary) temporaryWrite = true
         if (cls.workspace) workspaceWrite = true
         if (cls.external) externalWrite = true
@@ -1333,7 +1339,7 @@ export function analyzeCapability(
   // Heredoc that writes to a file is a write effect.
   for (const h of parsed.heredocs) {
     if (h.outputTarget !== undefined) {
-      const cls = classifyPath(h.outputTarget, directory, worktree)
+      const cls = classify(h.outputTarget)
       if (cls.temporary) temporaryWrite = true
       if (cls.workspace) workspaceWrite = true
       if (cls.external) externalWrite = true

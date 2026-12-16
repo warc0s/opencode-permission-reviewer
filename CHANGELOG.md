@@ -37,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bumped `@opencode/client` to 2.5.1.
 - Verified with OpenCode V2 2.5.1, the current `latest`; V1 stays on 1.19.6.
 
+### Fixed
+
+- Local scripts, Git state, and files piped over SSH are looked up in the shell
+  tool's `workdir` instead of the session directory. A valid `cat file | ssh`
+  with a `workdir` is no longer denied because the file seems missing, and
+  relative writes are classified from that directory (#156, thanks @gragollier).
+- Versioned interpreter names such as `python3.12`, `node22`, or `ruby3.2` get
+  the same script inspection and code-execution classification as their
+  unversioned names (#157, thanks @gragollier).
+
 ## [2.5.5] - 2026-12-03
 
 ### Changed

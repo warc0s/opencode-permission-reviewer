@@ -1,4 +1,5 @@
 import { basename } from "node:path"
+import { prefixChangesDirectory } from "../shell-directory.ts"
 import { effectiveCommands } from "../shell-lexer.ts"
 
 /** Resolve an executable tail only when its local filesystem scope is preserved. */
@@ -30,36 +31,12 @@ export function localExecutableCommand(
     return
   if (
     prefix.some((token) =>
-      [
-        "ssh",
-        "chroot",
-        "docker",
-        "podman",
-        "kubectl",
-        "nsenter",
-        "systemd-run",
-        "su",
-        "runuser",
-        "script",
-        "bash",
-        "sh",
-        "zsh",
-        "dash",
-        "ksh",
-        "ash",
-        "mksh",
-        "fish",
-      ].includes(basename(token)),
+      ["script", "bash", "sh", "zsh", "dash", "ksh", "ash", "mksh", "fish"].includes(
+        basename(token),
+      ),
     )
   )
     return
-  if (
-    prefix.some(
-      (token) =>
-        /^-(?!-)[^-]*[CDR]/.test(token) ||
-        /^--(?:chdir|chroot|working-directory)(?:=|$)/.test(token),
-    )
-  )
-    return
+  if (prefixChangesDirectory(prefix)) return
   return { tokens: command, prefix }
 }

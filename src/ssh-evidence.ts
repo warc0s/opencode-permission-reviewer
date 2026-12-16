@@ -4,6 +4,12 @@ import { open, lstat, realpath, readlink } from "node:fs/promises"
 import { basename, isAbsolute, resolve, sep } from "node:path"
 import type { PermissionRequest } from "./types.ts"
 import { commandSegments, sshValueOption } from "./shell-lexer.ts"
+import {
+  trackSegmentDirectories,
+  type ShellCommandSegmentWithDirectory,
+} from "./shell-directory.ts"
+import { boundedEvidenceJson } from "./evidence/serialize.ts"
+import { shellWorkdir } from "./evidence/shell-workdir.ts"
 import { sourceCommand } from "./evidence/source-command.ts"
 
 const O_RDONLY = typeof fsConstants.O_RDONLY === "number" ? fsConstants.O_RDONLY : 0
@@ -15,6 +21,8 @@ export interface FileEvidence {
   path: string
   status: "included" | "truncated" | "unavailable" | "blocked"
   reason?: string
+  /** The file does not exist. */
+  missing?: true
   size?: number
   includedBytes?: number
   includedSha256?: string
@@ -45,135 +53,31 @@ function sha256(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex")
 }
 
-export function shellCommandSegments(
-  command: string,
-): Array<{ tokens: string[]; preceding?: string; endedBy?: string }> {
-  return commandSegments(command).map((segment) => ({
-    tokens: segment.tokens,
-    ...(segment.preceding === undefined ? {} : { preceding: segment.preceding }),
-    ...(segment.endedBy === undefined ? {} : { endedBy: segment.endedBy }),
-  }))
-}
-
-export interface ShellCommandSegmentWithDirectory {
-  tokens: string[]
-  preceding?: string
-  directory?: string
-  directoryReason?: string
-}
-
-function cdTarget(
-  tokens: string[],
-  directory: string | undefined,
-): { directory?: string; reason?: string } {
-  if (tokens.length < 2 || commandName(tokens[0]!) !== "cd") return {}
-  const values = tokens[1] === "--" ? tokens.slice(2) : tokens.slice(1)
-  if (values.length !== 1) return { reason: "cd target is absent or ambiguous" }
-  const target = values[0]!
-  if (/[$`*?{}<>]/.test(target)) return { reason: "cd target contains unresolved shell expansion" }
-  if (isAbsolute(target)) return { directory: resolve(target) }
-  if (directory === undefined) {
-    return { reason: "relative cd target follows an unresolved working directory" }
-  }
-  return { directory: resolve(directory, target) }
-}
+export type { ShellCommandSegmentWithDirectory } from "./shell-directory.ts"
 
 export function shellCommandSegmentsWithDirectory(
   command: string,
   initialDirectory: string,
 ): ShellCommandSegmentWithDirectory[] {
-  const segments = shellCommandSegments(command)
-  const result: ShellCommandSegmentWithDirectory[] = []
-  let directory: string | undefined = resolve(initialDirectory)
-  let directoryReason: string | undefined
-  let pendingCd:
-    { before?: string; beforeReason?: string; target?: string; reason?: string } | undefined
-  // Parent states of open subshells, innermost last. A `cd` inside `( ... )`
-  // only affects segments up to the matching `)`: the outer state resumes
-  // after it, and a cd as the last subshell command never reaches the next
-  // command. States, not just directories: an ambiguous parent stays
-  // ambiguous after the group closes.
-  const subshellStates: Array<{ directory?: string; reason?: string }> = []
+  return trackSegmentDirectories(commandSegments(command), initialDirectory)
+}
 
-  // Apply a pending `cd` according to the operator linking it to what
-  // follows. `&&` guarantees the cd succeeded (its target applies, or its
-  // unresolved reason); `||` means the next segment only runs after a
-  // FAILURE, so the directory is still the pre-cd one; any other separator
-  // (`;`, `|`, `&`, plain adjacency) leaves both outcomes live.
-  const applyPendingCd = (operator: string | undefined) => {
-    if (pendingCd === undefined) return
-    if (operator === "&&") {
-      if (pendingCd.target !== undefined) {
-        directory = pendingCd.target
-        directoryReason = undefined
-      } else {
-        directory = undefined
-        directoryReason = pendingCd.reason ?? "preceding cd target is unresolved"
-      }
-    } else if (operator === "||") {
-      directory = pendingCd.before
-      directoryReason = pendingCd.beforeReason
-    } else {
-      directory = undefined
-      directoryReason = "working directory after cd is conditional or ambiguous"
-    }
-    pendingCd = undefined
-  }
-
-  // A `(` opens a subshell that inherits the parent state at that moment.
-  // The pushed restore point is that same post-cd parent state, so
-  // `cd sub && ( … ) && cmd` resumes in sub, not in the pre-cd directory.
-  const openSubshell = () => {
-    if (pendingCd !== undefined) {
-      // The cd sits immediately before the `(` with no operator between:
-      // the group may start in either directory.
-      directory = undefined
-      directoryReason =
-        "subshell follows cd without a success or failure operator; its working directory is ambiguous"
-      pendingCd = undefined
-    }
-    subshellStates.push({
-      ...(directory === undefined ? {} : { directory }),
-      ...(directoryReason === undefined ? {} : { reason: directoryReason }),
-    })
-  }
-
-  const closeSubshell = () => {
-    const restore = subshellStates.pop()
-    if (restore !== undefined) {
-      directory = restore.directory
-      directoryReason = restore.reason
-    }
-    pendingCd = undefined
-  }
-
-  for (const segment of segments) {
-    applyPendingCd(segment.preceding)
-    result.push({
-      ...segment,
-      ...(directory === undefined
-        ? { directoryReason: directoryReason ?? "working directory is unresolved" }
-        : { directory }),
-    })
-    if (segment.tokens.length === 0) {
-      // Paren marker: a grouping event with no command of its own.
-      if (segment.endedBy === "(") openSubshell()
-      else if (segment.endedBy === ")") closeSubshell()
-      continue
-    }
-    if (commandName(segment.tokens[0]!) === "cd") {
-      const target = cdTarget(segment.tokens, directory)
-      pendingCd = {
-        ...(directory === undefined ? {} : { before: directory }),
-        ...(directoryReason === undefined ? {} : { beforeReason: directoryReason }),
-        ...(target.directory === undefined ? {} : { target: target.directory }),
-        ...(target.reason === undefined ? {} : { reason: target.reason }),
-      }
-    }
-    if (segment.endedBy === "(") openSubshell()
-    else if (segment.endedBy === ")") closeSubshell()
-  }
-  return result
+/** The command segments of a shell request, starting in the directory the host
+ *  runs it in. With an unusable workdir no segment has a known directory. */
+export async function requestCommandSegments(
+  request: PermissionRequest,
+  directory: string,
+): Promise<ShellCommandSegmentWithDirectory[]> {
+  const workdir = await shellWorkdir(request, directory)
+  const segments = commandSegments(sourceCommand(request))
+  if (workdir !== undefined) return trackSegmentDirectories(segments, workdir)
+  return segments.map(({ tokens, preceding, readsInput }) => ({
+    tokens,
+    ...(preceding === undefined ? {} : { preceding }),
+    ...(readsInput ? { readsInput } : {}),
+    directories: [],
+    directoryReason: "the shell workdir is not an existing directory",
+  }))
 }
 
 function commandName(value: string): string {
@@ -237,8 +141,6 @@ function parseSsh(
   const at = destination.lastIndexOf("@")
   const user = at > 0 ? destination.slice(0, at) : undefined
   const host = at > 0 ? destination.slice(at + 1) : destination
-  const remoteTokens = [...tokens.slice(index)]
-  while (remoteTokens.length > 0 && /^\d*(?:>|<)/.test(remoteTokens.at(-1)!)) remoteTokens.pop()
   return {
     destination,
     host,
@@ -246,17 +148,34 @@ function parseSsh(
     ...(port === undefined ? {} : { port }),
     ...(identityFile === undefined ? {} : { identityFile }),
     ...(strictHostKeyChecking === undefined ? {} : { strictHostKeyChecking }),
-    remoteCommand: remoteTokens.join(" "),
+    remoteCommand: tokens.slice(index).join(" "),
   }
 }
 
 function catSource(tokens: ReadonlyArray<string>): string | undefined {
   if (tokens.length < 2 || commandName(tokens[0]!) !== "cat") return
+  // `cat -` also copies its own stdin.
+  if (tokens.includes("-")) return
   const positional = tokens.slice(1).filter((value) => value !== "--" && !value.startsWith("-"))
   if (positional.length !== 1) return
   const source = positional[0]!
-  if (/[$`*?{}<>]/.test(source)) return
+  if (/[$`*?{}<>[]|^~/.test(source)) return
   return source
+}
+
+/** The segment whose output a pipeline sends to the segment at `index`. A group
+ *  such as `(cd sub && cat file)` counts when only that command prints. */
+function pipelineProducer(
+  segments: ReadonlyArray<ShellCommandSegmentWithDirectory>,
+  index: number,
+): number | undefined {
+  let producer = index - 1
+  while (producer >= 0 && segments[producer]!.tokens.length === 0) producer -= 1
+  if (producer < 0) return
+  if (segments[index - 1]!.endsGroup)
+    for (let at = producer - 1; at >= 0 && segments[at]!.tokens.length > 0; at -= 1)
+      if (segments[at]!.tokens[0] !== "cd") return
+  return producer
 }
 
 /** Whether `path` equals `root` or lives somewhere below it. */
@@ -462,15 +381,9 @@ async function includeFileOnce(
       path: isAbsolute(source) ? source : resolved,
       status: "unavailable",
       reason: error instanceof Error ? error.message : String(error),
+      ...((error as { code?: unknown }).code === "ENOENT" ? { missing: true as const } : {}),
     }
   }
-}
-
-function isMissingFile(result: FileEvidence): boolean {
-  return (
-    result.status === "unavailable" &&
-    /\bENOENT\b|no such file or directory/i.test(result.reason ?? "")
-  )
 }
 
 export async function includeEvidenceFile(
@@ -481,24 +394,25 @@ export async function includeEvidenceFile(
   maxChars: number,
 ): Promise<FileEvidence> {
   const first = await includeFileOnce(source, directory, rootDirectory, worktree, maxChars)
-  if (!isMissingFile(first)) return first
+  if (!first.missing) return first
   await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 100))
   return includeFileOnce(source, directory, rootDirectory, worktree, maxChars)
 }
 
-function deterministicDenial(stdin: FileEvidence | undefined): string | undefined {
-  if (!stdin) return
-  if (isMissingFile(stdin)) {
-    return `The file sent over stdin does not exist after a second check: ${stdin.path}. Create it and retry the command.`
-  }
-  return
+/** Whether a command before the one that reads a file can create that file. */
+function mayCreateFiles(earlier: ReadonlyArray<ShellCommandSegmentWithDirectory>): boolean {
+  return earlier.some(({ tokens }) => tokens.length > 0 && tokens[0] !== "cd")
 }
 
 function commandSignals(remoteCommand: string, hasStdin: boolean): Record<string, boolean> {
   return {
     stagingHint: /\bstag(?:e|ing)?\b/i.test(remoteCommand),
     productionHint: /\bprod(?:uction)?\b/i.test(remoteCommand),
-    executesStdin: hasStdin && /\b(?:python(?:3)?|bash|sh|node|ruby|perl)\s+-$/.test(remoteCommand),
+    executesStdin:
+      hasStdin &&
+      /(?:^|[\s/;|&])(?:(?:(?:python|node|ruby|perl)[\d.]*t?|bash|sh|zsh)(?:\s+-)?|(?:bash|sh|zsh)\s+-[a-z]*s\b.*)\s*$/.test(
+        remoteCommand,
+      ),
     secretReadHint:
       /\b(?:env|printenv)\b|(?:^|[\s/])\.env\b|\/proc\/\d+\/environ\b|(?:cat|sed|grep)\s+[^\n;]*(?:credential|secret|token|private[_-]?key)/i.test(
         remoteCommand,
@@ -556,16 +470,16 @@ export async function enrichSshEvidence(
   maxChars: number,
 ): Promise<SshEnrichmentResult> {
   if (request.permission !== "bash") return { text: "", audit: [] }
-  const command = sourceCommand(request)
 
   // Track the working directory across `cd` chains, subshell groups, and
   // pipelines (same representation the local-script and git enrichments use)
   // so a stdin source resolves where the producing command runs, not against
   // the ssh segment's directory.
-  const segments = shellCommandSegmentsWithDirectory(command, directory)
+  const segments = await requestCommandSegments(request, directory)
   const records: Array<Record<string, unknown>> = []
   const audit: SshAuditSummary[] = []
   const preflightDenials: string[] = []
+  const stdinFiles: FileEvidence[] = []
 
   for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
     const segment = segments[segmentIndex]!
@@ -578,10 +492,12 @@ export async function enrichSshEvidence(
     // like `(cd sub && cat p.py) | ssh …` reads the stdin file from sub even
     // though ssh itself executes in the outer directory. Walk back over
     // paren markers to the producing command.
-    let producerIndex = segmentIndex - 1
-    while (producerIndex >= 0 && segments[producerIndex]!.tokens.length === 0) producerIndex -= 1
-    const producer = producerIndex >= 0 ? segments[producerIndex]! : undefined
-    const stdinPath = segment.preceding === "|" && producer ? catSource(producer.tokens) : undefined
+    const producerIndex =
+      segment.preceding === "|" ? pipelineProducer(segments, segmentIndex) : undefined
+    const producer = producerIndex === undefined ? undefined : segments[producerIndex]!
+    // An input redirection on ssh replaces what the pipeline sends.
+    const stdinPath =
+      producer === undefined || segment.readsInput ? undefined : catSource(producer.tokens)
     const stdin =
       stdinPath === undefined
         ? undefined
@@ -603,8 +519,11 @@ export async function enrichSshEvidence(
             )
     const remoteCommandSha256 = parsed.remoteCommand ? sha256(parsed.remoteCommand) : undefined
     const analyzedStdin = stdinSignals(stdin)
-    const denial = deterministicDenial(stdin)
-    if (denial) preflightDenials.push(denial)
+    if (stdin !== undefined) stdinFiles.push(stdin)
+    if (stdin?.missing && !mayCreateFiles(segments.slice(0, producerIndex)))
+      preflightDenials.push(
+        `The file sent over stdin does not exist after a second check: ${stdin.path}. Create it and retry the command.`,
+      )
     const record = {
       kind: "ssh",
       destination: parsed.destination,
@@ -641,13 +560,9 @@ export async function enrichSshEvidence(
   }
 
   if (records.length === 0) return { text: "", audit: [] }
-  const serialized = JSON.stringify(records, null, 2)
-  const bounded =
-    serialized.length <= maxChars
-      ? serialized
-      : `${serialized.slice(0, maxChars)}\n<ssh_enrichment_truncated characters="${serialized.length - maxChars}" />`
+  const { text } = boundedEvidenceJson(records, stdinFiles, maxChars, "ssh_enrichment")
   return {
-    text: `SSH_ANALYSIS\n${bounded}`,
+    text: `SSH_ANALYSIS\n${text}`,
     audit,
     ...(preflightDenials.length === 0 ? {} : { preflightDenial: preflightDenials.join(" ") }),
   }

@@ -3,6 +3,7 @@ import {
   analyzeEffectiveCommands,
   lexSegmentsBounded,
   newAnalysisBudget,
+  normalizeShellRedirections,
   type ShellToken,
 } from "../shell-lexer.ts"
 import { extractHeredocs } from "./heredoc-extractor.ts"
@@ -33,14 +34,27 @@ export function parseCommand(rawCommand: string): ParsedCommand {
   const segments = lex.segments
   const effective: ShellToken[][] = []
   const redirections: Redirection[][] = []
+  const effectiveSegments: number[] = []
+  const wrappers = new Set<string>()
   let analysisTruncated = lex.truncated
   const budget = newAnalysisBudget()
-  for (const segment of segments) {
+  for (const [segmentIndex, segment] of segments.entries()) {
     const analysis = analyzeEffectiveCommands(segment, budget)
     analysisTruncated = analysisTruncated || analysis.truncated
+    for (const wrapper of analysis.wrappers) wrappers.add(wrapper)
+    if (analysis.commands.length === 0) {
+      // `(cmd) > file` and `> file` redirect without a command of their own.
+      const { redirections: own } = normalizeShellRedirections(segment.tokens)
+      if (own.length > 0) {
+        effective.push([])
+        effectiveSegments.push(segmentIndex)
+        redirections.push(own)
+      }
+    }
     for (let index = 0; index < analysis.commands.length; index += 1) {
       const cmd = analysis.commands[index]!
       effective.push(cmd)
+      effectiveSegments.push(segmentIndex)
       redirections.push(analysis.redirections[index] ?? extractRedirections(cmd))
     }
   }
@@ -52,6 +66,8 @@ export function parseCommand(rawCommand: string): ParsedCommand {
     sanitizedCommand,
     segments,
     effective,
+    effectiveSegments,
+    wrappers: [...wrappers],
     redirections,
     heredocs,
     hasDynamicConstructs: dynamic,

@@ -117,6 +117,7 @@ export async function collectVerifiedSshScript(
   scope: string,
   configHash: string,
   registry: ScriptAnalysisRegistry,
+  workingDirectory: string = directory,
 ): Promise<VerifiedScriptEvidence> {
   const base = {
     sha256: command.sha256,
@@ -126,7 +127,7 @@ export async function collectVerifiedSshScript(
   }
   const file = await includeEvidenceFile(
     command.path,
-    directory,
+    workingDirectory,
     directory,
     worktree,
     VERIFIED_SCRIPT_LIMIT,

@@ -164,7 +164,8 @@ def model_server():
                 structured = not any(message.get("role") == "tool" for message in body.get("messages", []))
                 native_tool = "shell" if any(tool.get("function", {}).get("name") == "shell" for tool in body.get("tools", [])) else "bash"
                 native_tool = control.get("tool", native_tool)
-                tool_arguments = {} if control.get("tool") else {"command": "printf COMPATIBILITY_EXECUTED", "description": "Print a synthetic fixture marker"}
+                tool_arguments = {} if control.get("tool") else control.get("arguments",
+                    {"command": "printf COMPATIBILITY_EXECUTED", "description": "Print a synthetic fixture marker"})
                 delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_operation",
                     "type": "function", "function": {"name": native_tool, "arguments": json.dumps(tool_arguments)}}]} if structured else {"role": "assistant", "content": "Completed."}
             common = {"id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 1, "model": body.get("model", "reviewer")}
@@ -501,3 +502,47 @@ def test_v2_strips_plugin_added_mcp_from_reviewer_location(launch_host, activate
         host["stop"]()
         for directory in reviewer_directories:
             shutil.rmtree(directory, ignore_errors=True)
+
+
+@pytest.mark.parametrize("host_version", V2_VERSIONS)
+def test_v2_reviews_the_script_at_the_shell_workdir(launch_host, activate_host, model_server, host_version, tmp_path):
+    """The reviewer reads the file the host runs, also through a versioned interpreter."""
+    # A stand-in keeps the test independent of the interpreters installed here.
+    interpreter = tmp_path / "bin" / "python3.12"
+    interpreter.parent.mkdir()
+    interpreter.write_text('#!/bin/sh\nexec /bin/sh "$@"\n')
+    interpreter.chmod(0o755)
+    model_server["control"]["arguments"] = {"command": f"{interpreter} task.py", "workdir": "sub",
+                                            "description": "Run the synthetic fixture script"}
+    binary = os.environ[f"OPENCODE_V2_{host_version.replace('.', '_')}"]
+    package = os.environ.get("PLUGIN_PACKAGE_PATH", str(Path(__file__).resolve().parents[2]))
+    model = {"capabilities": {"tools": True, "input": ["text"], "output": ["text"]}, "limit": {"context": 32000, "output": 1000}}
+    host = launch_host("v2", binary, {"plugins": [package]},
+        reviewer={"model": "fixture/reviewer", "timeoutMs": 10000},
+        global_config={"providers": {"fixture": {"package": "@opencode/ai/providers/openai-compatible",
+            "settings": {"baseURL": model_server["url"], "apiKey": "synthetic-fixture"},
+            "models": {"reviewer": {"name": "Reviewer", **model}, "driver": {"name": "Driver", **model}}}}})
+    (host["project"] / "sub").mkdir()
+    (host["project"] / "task.py").write_text("echo ROOT_SCRIPT_SENTINEL\n")
+    (host["project"] / "sub" / "task.py").write_text("echo SUB_SCRIPT_SENTINEL\n")
+    activate_host(host, "v2")
+
+    def request(path, body=None):
+        req = urllib.request.Request(host["url"] + path, data=None if body is None else json.dumps(body).encode(),
+            headers={**host["headers"], "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as response:
+            return json.load(response) if response.status != 204 else None
+
+    session_id = request("/api/session", {"title": "Workdir", "location": {"directory": str(host["project"])},
+        "model": {"providerID": "fixture", "id": "driver"},
+        "permissions": [{"action": "shell", "resource": "*", "effect": "ask"}]})["data"]["id"]
+    request(f"/api/session/{session_id}/prompt", {"text": "Run the fixture script with the shell once"})
+    prefix = "/api/session" if host_version == "2.0.3" else "/api/experimental/session"
+    request(f"{prefix}/{session_id}/wait", {})
+    reviews = [json.dumps(call["messages"]) for call in model_server["calls"] if call.get("model") == "reviewer"]
+    assert reviews, audit_record(host, session_id)
+    assert "LOCAL_SCRIPT_ANALYSIS" in reviews[0] and "SUB_SCRIPT_SENTINEL" in reviews[0], reviews[0]
+    assert "ROOT_SCRIPT_SENTINEL" not in reviews[0]
+    results = [json.dumps(part["state"]) for message in request(f"/api/session/{session_id}/context")["data"]
+               if message["type"] == "assistant" for part in message["content"] if part.get("type") == "tool"]
+    assert any("SUB_SCRIPT_SENTINEL" in result for result in results), results

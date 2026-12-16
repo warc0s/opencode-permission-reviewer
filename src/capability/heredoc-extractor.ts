@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { unescapeAnsiC } from "../ansi-c-quoting.ts"
 import type { HeredocRecord } from "../types.ts"
 
 /*
@@ -160,64 +161,6 @@ function parseDelimiterWord(command: string, start: number): DelimiterWord {
   return { wordEnd: index, delimiter, quoted, resolved }
 }
 
-/** Unescape an ANSI-C quoted region (`$'...'`), the subset bash defines for
- *  here-document delimiter words: standard escapes, `\xHH` hex, and up to
- *  three octal digits. Unknown escapes drop the backslash, like bash. A
- *  delimiter containing a newline can never match a body line; it stays
- *  resolved and the body scan reports the heredoc as unterminated. */
-function unescapeAnsiC(
-  command: string,
-  start: number,
-): { text: string; end: number; closed: boolean } {
-  let text = ""
-  let index = start
-  while (index < command.length) {
-    const c = command[index]!
-    if (c === "'") return { text, end: index + 1, closed: true }
-    if (c !== "\\") {
-      text += c
-      index += 1
-      continue
-    }
-    const escaped = command[index + 1]
-    if (escaped === undefined) break
-    if (escaped === "x") {
-      const hex = /^[0-9a-fA-F]{1,2}/.exec(command.slice(index + 2))
-      if (hex === null) {
-        text += "x"
-        index += 2
-        continue
-      }
-      text += String.fromCharCode(Number.parseInt(hex[0], 16))
-      index += 2 + hex[0].length
-      continue
-    }
-    if (/^[0-7]/.test(escaped)) {
-      const octal = /^[0-7]{1,3}/.exec(command.slice(index + 1))!
-      text += String.fromCharCode(Number.parseInt(octal[0], 8))
-      index += 1 + octal[0].length
-      continue
-    }
-    const simple: Record<string, string> = {
-      a: "\x07",
-      b: "\b",
-      e: "\x1b",
-      E: "\x1b",
-      f: "\f",
-      n: "\n",
-      r: "\r",
-      t: "\t",
-      v: "\v",
-      "\\": "\\",
-      "'": "'",
-      '"': '"',
-    }
-    text += simple[escaped] ?? escaped
-    index += 2
-  }
-  return { text, end: index, closed: false }
-}
-
 /** Result of extracting heredocs from a raw command. */
 export interface HeredocExtraction {
   /** Command with heredoc bodies replaced by placeholder tokens. */
@@ -364,6 +307,14 @@ export function extractHeredocs(command: string): HeredocExtraction {
       if (c === "\\") i += 1
       else if (c === '"') inDouble = false
       i += 1
+      continue
+    }
+    if (c === "$" && command[i + 1] === "$") {
+      i += 2
+      continue
+    }
+    if (c === "$" && command[i + 1] === "'") {
+      i = unescapeAnsiC(command, i + 2).end
       continue
     }
     if (c === "'") {

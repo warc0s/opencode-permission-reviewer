@@ -239,6 +239,9 @@ export interface ReviewEnvelope {
   verifiedScript?: import("./verified-ssh-script.ts").VerifiedScriptEvidence
   sshAudit: NonNullable<ReviewAuditRecord["ssh"]>
   preflightDenial?: string
+  /** The request can change the user's global OpenCode configuration. Blocking:
+   *  it goes to the user without a model review. */
+  protectedConfig?: boolean
   /** Agent-aware context (actor, lineage, intent). Observe-only: flows into the
    *  reviewer prompt and audit as evidence, never into enforcement decisions.
    *  Optional so older callers/tests still compile. */
@@ -637,6 +640,11 @@ export interface ParsedCommand {
   segments: import("./shell-lexer.ts").ShellSegment[]
   /** Effective commands (wrappers peeled) per segment. */
   effective: import("./shell-lexer.ts").ShellToken[][]
+  /** Index in `segments` of the segment each effective command came from. A
+   *  command without words stands for a redirection on its own. */
+  effectiveSegments: number[]
+  /** Names of the wrappers removed from the effective commands. */
+  wrappers: string[]
   /** Redirections grouped by segment index. */
   redirections: Redirection[][]
   /** Heredocs extracted before lexing. */

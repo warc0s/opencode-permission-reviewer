@@ -209,3 +209,31 @@ test("environment and timeout wrappers retain the same manifest definition", asy
   ])
     expect(await evidence(directory, command)).not.toContain("same-script")
 })
+
+test("options that select another package leave the script unresolved", async () => {
+  const directory = await fixture({ build: "printf root-project" })
+  for (const command of [
+    "npm run build --prefix sub",
+    "npm run build -w app",
+    "npm run build -ws",
+    "npm --workspace=app run build",
+    "pnpm -r run build",
+    "pnpm --dir=sub run build",
+  ]) {
+    const text = await evidence(directory, command)
+    expect(text, command).toContain("not resolved")
+    expect(text, command).not.toContain("printf root-project")
+  }
+  // After `--` the options belong to the script.
+  expect(await evidence(directory, "npm run build -- --prefix sub")).toContain(
+    "printf root-project",
+  )
+})
+
+test("a manifest script that runs a shortened file says so", async () => {
+  const directory = await fixture({ build: "bash build.sh" })
+  await writeFile(join(directory, "build.sh"), "true\n".repeat(4000))
+  const text = await evidence(directory, "npm run build")
+  expect(text).toContain('"status": "partial"')
+  expect(text).toContain("shown only in part")
+})

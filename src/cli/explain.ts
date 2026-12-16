@@ -35,7 +35,9 @@ import { OpenCode } from "@opencode/client"
 import type { PermissionRequest, PermissionToolSource, ReviewerConfig } from "../types.ts"
 import { includeEvidenceFile } from "../ssh-evidence.ts"
 import { renderVerifiedSshScriptCommand, VERIFIED_SCRIPT_LIMIT } from "../verified-ssh-script.ts"
+import { changesProtectedConfig, PROTECTED_CONFIG_REASON } from "../protected-config.ts"
 import { redactSecrets } from "../redact.ts"
+import { statedShellWorkdir } from "../evidence/shell-workdir.ts"
 
 // Guarded so importing the module (e.g. via the "./cli" export or in tests)
 // never triggers the CLI or kills the importing process; only a direct
@@ -222,9 +224,18 @@ Reads a permission request JSON, runs the capability analyzer and policy engine
         }
       : {}),
   }
-  if (request.permission === "bash" && command.trim()) {
-    const parsedCmd = parseCommand(command)
-    const capability = analyzeCapability(parsedCmd, directory, worktree)
+  const pending = { ...request, metadata: request.metadata ?? {} } as PermissionRequest
+  const parsedCmd =
+    request.permission === "bash" && command.trim() ? parseCommand(command) : undefined
+  if (await changesProtectedConfig(pending, { directory, worktree, parsed: parsedCmd }))
+    result.protectedConfig = PROTECTED_CONFIG_REASON
+  if (parsedCmd !== undefined) {
+    const capability = analyzeCapability(
+      parsedCmd,
+      directory,
+      worktree,
+      statedShellWorkdir(pending, directory) ?? null,
+    )
     const policyTrace = evaluatePolicy(capability, undefined, config, config.policyRules)
     result.capability = capability
     result.policyTrace = policyTrace

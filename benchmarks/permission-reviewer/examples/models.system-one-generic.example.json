@@ -1,0 +1,16 @@
+{
+  "models": [
+    {
+      "id": "generic-system-one",
+      "model": "decision-1",
+      "endpoint": "https://example.internal/api",
+      "apiKeyEnv": "SYSTEM_ONE_API_KEY",
+      "transport": "system-one",
+      "format": "system_one",
+      "pricesPerMillion": {
+        "input": 0,
+        "output": 0
+      }
+    }
+  ]
+}

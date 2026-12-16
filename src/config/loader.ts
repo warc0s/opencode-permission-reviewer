@@ -8,6 +8,9 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_RISK_POLICY,
   isValidEscalationReviewer,
+  isSystemOneReviewerModel,
+  resolveSystemOneProvider,
+  systemOneProviderIssue,
 } from "../config.ts"
 import type { PolicyRule, ReviewerConfig } from "../types.ts"
 import type { InlineOptionsTrust } from "./sources.ts"
@@ -138,6 +141,17 @@ export function projectConfigPath(directory: string): string {
   return join(directory, ".opencode", "permission-reviewer.jsonc")
 }
 
+/** Confidence floors that gate an automatic decision. A higher value is always
+ *  stricter, so the project layer may raise them but never lower them. */
+const CONFIDENCE_FLOOR_KEYS = [
+  "confidenceThreshold",
+  "systemOneConfidenceThreshold",
+  "systemOneReasoningThreshold",
+  "systemOneSupportingConfidenceThreshold",
+  "systemOneScopeAlignmentThreshold",
+  "systemOneIncompleteEvidenceConfidenceThreshold",
+] as const
+
 /** Fields managed by the trust boundary. For these, the boundary's output is
  *  final: the project layer may only tighten them against the trusted
  *  baseline (which already includes inline), and a later inline value must not
@@ -145,14 +159,13 @@ export function projectConfigPath(directory: string): string {
  *  applies and inline (trusted, most specific) wins over the project. The
  *  reviewer resource knobs (timeouts, context budgets) are the strictest
  *  case: the project cannot set them at all, in either direction. */
-const TRUST_BOUNDARY_KEYS = new Set([
-  "confidenceThreshold",
-  "systemOneConfidenceThreshold",
-  "systemOneReasoningThreshold",
+const TRUST_BOUNDARY_KEYS = new Set<string>([
+  ...CONFIDENCE_FLOOR_KEYS,
   "audit",
   "auditPath",
   "model",
   "escalationReviewer",
+  "systemOneProvider",
   "policy",
   "repositoryTrust",
   "actorProfiles",
@@ -250,6 +263,15 @@ export function loadResolvedConfig(
       console.warn(
         `permission-reviewer: ${invalidRules} policy rule(s) in the global config are invalid and were dropped; automatic approval stays disabled until they are fixed`,
       )
+    }
+    // A mistyped threshold falls back to its conservative default, which the
+    // user should hear about: the value they meant is not in effect.
+    for (const key of CONFIDENCE_FLOOR_KEYS) {
+      const value = globalLayer.raw[key]
+      if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value)))
+        console.warn(
+          `permission-reviewer: global config ${key} must be a number; using the default ${DEFAULT_CONFIG[key]}`,
+        )
     }
     // A mistyped mode silently falls back to the less restrictive default in
     // resolveConfig, so it gets the same fail-closed treatment as a dropped
@@ -355,6 +377,46 @@ export function loadResolvedConfig(
   for (const [key, value] of Object.entries(inlineOptions ?? {})) {
     if (inlineTrust === "trusted" && !TRUST_BOUNDARY_KEYS.has(key)) out[key] = value
   }
+
+  // Post-merge fail-closed checks for the generic System One provider. The
+  // provider is a trusted destination decision: an invalid value degrades the
+  // config, and an escalationReviewer that is itself a System One model under
+  // the generic provider cannot be a reasoning reviewer, so it is dropped.
+  const mergedModel = typeof out.model === "string" ? out.model : DEFAULT_CONFIG.model
+  if (out.systemOneProvider !== undefined) {
+    const issue = systemOneProviderIssue(out.systemOneProvider, mergedModel)
+    if (issue !== undefined) {
+      degraded.push(`systemOneProvider is invalid and was ignored: ${issue}`)
+      console.warn(
+        `permission-reviewer: systemOneProvider is invalid and was ignored: ${issue}; automatic approval stays disabled until it is fixed`,
+      )
+      delete out.systemOneProvider
+    }
+  }
+  const provider =
+    out.systemOneProvider === undefined
+      ? undefined
+      : resolveSystemOneProvider(out.systemOneProvider, mergedModel)
+  if (
+    provider !== undefined &&
+    typeof out.escalationReviewer === "object" &&
+    out.escalationReviewer !== null &&
+    !Array.isArray(out.escalationReviewer) &&
+    typeof (out.escalationReviewer as Record<string, unknown>).model === "string" &&
+    isSystemOneReviewerModel(
+      (out.escalationReviewer as Record<string, unknown>).model as string,
+      provider,
+    )
+  ) {
+    const issue =
+      "escalationReviewer is a System One model under the generic provider and was ignored"
+    degraded.push(issue)
+    console.warn(
+      `permission-reviewer: ${issue}; automatic approval stays disabled until it is fixed`,
+    )
+    delete out.escalationReviewer
+  }
+
   if (degraded.length > 0) out.configDegraded = degraded
   return resolveConfig(out)
 }
@@ -388,11 +450,7 @@ function mergeWithTrustBoundary(
   // values (including null) are ignored so they cannot reset a trusted floor.
   // Confidence floors guard the decision gate and are monotonic hardening:
   // a stricter threshold is always safer, so the project may add one.
-  for (const key of [
-    "confidenceThreshold",
-    "systemOneConfidenceThreshold",
-    "systemOneReasoningThreshold",
-  ] as const) {
+  for (const key of CONFIDENCE_FLOOR_KEYS) {
     if (hasKey(clamped, key)) {
       if (typeof clamped[key] !== "number" || !Number.isFinite(clamped[key])) {
         delete clamped[key]
@@ -436,6 +494,7 @@ function mergeWithTrustBoundary(
   // silenced retention must not be selectable from a repository.
   delete clamped.model
   delete clamped.escalationReviewer
+  delete clamped.systemOneProvider
   delete clamped.policy
   delete clamped.variant
   delete clamped.outputFormat

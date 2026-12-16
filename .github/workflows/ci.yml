@@ -97,10 +97,10 @@ jobs:
           HOST_GENERATION: ${{ matrix.host }}
         run: |
           if [ "$HOST_GENERATION" = v1 ]; then
-            python -m pytest tests/compatibility/test_opencode_v1.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
+            python -m pytest tests/compatibility/test_opencode_v1.py tests/compatibility/test_system_one.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
             python -m pytest tests/compatibility/test_tui.py -k v1 -q
           else
-            python -m pytest tests/compatibility/test_opencode_v2.py tests/compatibility/test_v2_reviewer.py tests/compatibility/test_v2_analysis_regressions.py tests/compatibility/test_rollback.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
+            python -m pytest tests/compatibility/test_opencode_v2.py tests/compatibility/test_v2_reviewer.py tests/compatibility/test_system_one.py tests/compatibility/test_v2_analysis_regressions.py tests/compatibility/test_rollback.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
             python -m pytest tests/compatibility/test_tui.py -k v2 -q
           fi
 

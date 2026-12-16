@@ -28,6 +28,12 @@ export interface OpenCodeClientLike {
   mcp?: {
     status(options?: unknown): Promise<ClientResponse<Record<string, unknown>>>
   }
+  /** Provider/config surfaces used to resolve generic System One credentials.
+   *  Optional: a host without them falls back to `apiKeyEnv` or fails closed. */
+  config?: {
+    get?(options?: unknown): Promise<ClientResponse<unknown>>
+    providers?(options?: unknown): Promise<ClientResponse<unknown>>
+  }
 }
 
 export interface RuntimeContext {

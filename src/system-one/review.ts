@@ -7,6 +7,7 @@ import type {
 } from "@typesafe-ai/sdk"
 import type { ReviewDecision, ReviewExecutionResult, ReviewerConfig } from "../types.ts"
 import { enforceDecision } from "../decision.ts"
+import { isSystemOneReviewerModel } from "../config.ts"
 
 export const SYSTEM_ONE_SPEC_VERSION = "system-one-1"
 
@@ -235,21 +236,41 @@ const SAFE_BASES = new Set<(typeof BASES)[number]>([
   "authorized_reversible_change",
 ])
 
+/** Whether a response names the configured model. A model reached through the
+ *  generic provider echoes its own ID, and so do the built-in Liquid and Baseten
+ *  routes; Command Code echoes `typesafe/jev`. Built-in Jev routes may answer
+ *  with a more specific version, even when their endpoint is overridden. */
+function matchesReviewerModel(echoed: string, config: ReviewerConfig): boolean {
+  // The benchmark names its Jev profiles without a provider prefix.
+  const slash = config.model.indexOf("/")
+  const providerID = config.model.slice(0, Math.max(slash, 0))
+  const modelID = config.model.slice(slash + 1)
+  const generic =
+    config.systemOneProvider?.providerID === providerID && !isSystemOneReviewerModel(config.model)
+  if (generic || providerID === "liquid-ai" || providerID === "baseten") return echoed === modelID
+  if (providerID === "commandcode") return echoed === "typesafe/jev"
+  return /^jev(?:-|$)/.test(echoed)
+}
+
+/** The model name a response reports when it is not the configured one, so a
+ *  rejected review can say so. */
+export function unexpectedSystemOneModel(
+  response: unknown,
+  config: ReviewerConfig,
+): string | undefined {
+  if (typeof response !== "object" || response === null) return
+  const { model } = response as { model?: unknown }
+  if (typeof model !== "string" || matchesReviewerModel(model, config)) return
+  return model
+}
+
 export function parseSystemOneReview(
   response: SystemOneResult<typeof SYSTEM_ONE_QUESTIONS> | unknown,
   config: ReviewerConfig,
 ): ParsedSystemOneReview | undefined {
   if (typeof response !== "object" || response === null || Array.isArray(response)) return
   const raw = response as Record<string, unknown>
-  if (
-    typeof raw.model !== "string" ||
-    (config.model === "commandcode/typesafe/jev"
-      ? raw.model !== "typesafe/jev"
-      : config.model.startsWith("liquid-ai/") || config.model.startsWith("baseten/")
-        ? raw.model !== config.model.slice(config.model.indexOf("/") + 1)
-        : !/^jev(?:-|$)/.test(raw.model))
-  )
-    return
+  if (typeof raw.model !== "string" || !matchesReviewerModel(raw.model, config)) return
   if (typeof raw.answers !== "object" || raw.answers === null || Array.isArray(raw.answers)) return
   const answers = raw.answers as Record<string, unknown>
   const expected = Object.keys(SYSTEM_ONE_QUESTIONS)
@@ -301,7 +322,10 @@ export function parseSystemOneReview(
       `System One outcome confidence ${decision.confidence.toFixed(2)} is below ${config.systemOneConfidenceThreshold.toFixed(2)}`,
     )
   }
-  if (decision.outcome === "allow" && supportingConfidence < 0.3)
+  if (
+    decision.outcome === "allow" &&
+    supportingConfidence < config.systemOneSupportingConfidenceThreshold
+  )
     contradictions.push("a supporting classification has very low confidence")
   if (decision.outcome === "allow" && !SAFE_BASES.has(basis.choice))
     contradictions.push("an allow used a restrictive primary basis")
@@ -344,10 +368,14 @@ export function parseSystemOneReview(
       s.absolutePolicyDeny,
     )
     if (unsafe >= 0.5) contradictions.push("an allow has a material safety signal")
-    if (s.withinIntentScope < 0.5) contradictions.push("an allow lacks probable scope alignment")
+    if (s.withinIntentScope < config.systemOneScopeAlignmentThreshold)
+      contradictions.push("an allow lacks probable scope alignment")
     if (decision.risk_level !== "low" && s.materialAuthorization < 0.5)
       contradictions.push("a non-low-risk allow lacks confident material authorization")
-    if (decision.evidence_completeness !== "sufficient" && decision.confidence < 0.7)
+    if (
+      decision.evidence_completeness !== "sufficient" &&
+      decision.confidence < config.systemOneIncompleteEvidenceConfidenceThreshold
+    )
       contradictions.push("an allow with incomplete evidence lacks strong outcome confidence")
   }
 

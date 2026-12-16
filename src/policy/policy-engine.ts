@@ -137,7 +137,7 @@ function matches(
 }
 
 /** Hash of everything that deterministically shapes a policy outcome: the
- *  effective rules plus the decision-relevant config (confidence floor, risk
+ *  effective rules plus the decision-relevant config (confidence floors, risk
  *  matrix and failure knobs, repository trust, enforcement/escalation modes,
  *  config degradation). Two runs that would enforce different thresholds or
  *  failure dispositions must not share the same "effective policy" identity. */
@@ -148,6 +148,12 @@ export function hashEffectivePolicy(rules: PolicyRule[], config: ReviewerConfig)
     .join("|")
   const decisionConfig = JSON.stringify({
     confidenceThreshold: config.confidenceThreshold,
+    systemOneConfidenceThreshold: config.systemOneConfidenceThreshold,
+    systemOneReasoningThreshold: config.systemOneReasoningThreshold,
+    systemOneSupportingConfidenceThreshold: config.systemOneSupportingConfidenceThreshold,
+    systemOneScopeAlignmentThreshold: config.systemOneScopeAlignmentThreshold,
+    systemOneIncompleteEvidenceConfidenceThreshold:
+      config.systemOneIncompleteEvidenceConfidenceThreshold,
     minimumConfidence: config.riskPolicy.minimumConfidence,
     riskPolicyAllow: config.riskPolicy.allow,
     onInvalidDecision: config.riskPolicy.onInvalidDecision,

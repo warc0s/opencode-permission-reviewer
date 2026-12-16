@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { afterAll, expect, test } from "bun:test"
+import { existsSync, mkdtempSync } from "node:fs"
 import { readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { OpenCodeClient } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
@@ -9,6 +11,9 @@ import { DEFAULT_CONFIG } from "../src/config.ts"
 import { ReviewAttempt } from "../src/core/review-attempt.ts"
 import type { ReviewEnvelope, ReviewerConfig } from "../src/types.ts"
 import { config, decision, request } from "./helpers.ts"
+
+const locationBase = mkdtempSync(join(tmpdir(), "reviewer-locations-"))
+afterAll(() => rm(locationBase, { recursive: true, force: true }))
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]
 type McpEditor = Parameters<Parameters<Context["mcp"]["transform"]>[0]>[0]
@@ -274,6 +279,7 @@ function fixture(
       outputFormat: options.format ?? "json_schema",
       retainReviewSessions: options.retain ?? false,
     }),
+    locationBase,
   )
   const envelope: ReviewEnvelope = {
     request: request(),

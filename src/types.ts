@@ -126,6 +126,35 @@ export interface EscalationReviewerConfig {
   timeoutMs: number
 }
 
+/** Generic System One endpoint configuration. `baseURL` and `apiKeyEnv` win
+ *  when set; whatever they leave out comes from the user's trusted OpenCode
+ *  provider config for `providerID`. */
+export interface SystemOneProviderConfig {
+  /** OpenCode provider ID; must match the `model` provider prefix. */
+  providerID: string
+  /** Optional base URL override, normalized to an HTTPS (or loopback HTTP) root. */
+  baseURL?: string
+  /** Optional environment variable holding the API key. */
+  apiKeyEnv?: string
+  /** Explicit opt-in for plain HTTP on a non-loopback host (for a trusted LAN
+   *  inference server). Defaults to false; HTTPS is otherwise required. */
+  allowInsecureHTTP?: boolean
+}
+
+/** Credentials resolved for a provider from the host's provider config. */
+export interface ProviderCredentials {
+  apiKey?: string
+  baseURL?: string
+}
+
+/** Resolve a provider's credentials from the host's trusted configuration, never
+ *  from a project's. Returns `undefined` when the provider is unknown or its
+ *  config exposes no usable credentials. */
+export type ProviderCredentialResolver = (
+  providerID: string,
+  signal: AbortSignal,
+) => Promise<ProviderCredentials | undefined>
+
 export interface ReviewerConfig {
   model: string
   variant: string
@@ -136,11 +165,20 @@ export interface ReviewerConfig {
   /** Optional reasoning reviewer for valid System One decisions that remain
    *  uncertain or conflict with deterministic review gates. */
   escalationReviewer?: EscalationReviewerConfig
+  /** Generic System One endpoint: credentials and base URL resolve from the
+   *  OpenCode provider config for `providerID`. */
+  systemOneProvider?: SystemOneProviderConfig
   /** Calibrated outcome-confidence floor for System One decisions. */
   systemOneConfidenceThreshold: number
   /** Minimum combined non-escalate probability for routing an explicit
    *  System One escalation to the optional reasoning reviewer. */
   systemOneReasoningThreshold: number
+  /** Minimum supporting-classification confidence for an automatic allow. */
+  systemOneSupportingConfidenceThreshold: number
+  /** Minimum intent-scope probability for an automatic allow. */
+  systemOneScopeAlignmentThreshold: number
+  /** Outcome-confidence floor for an allow with incomplete evidence. */
+  systemOneIncompleteEvidenceConfidenceThreshold: number
   timeoutMs: number
   /** Total review budget, including context, queueing, and retries. */
   reviewBudgetMs?: number

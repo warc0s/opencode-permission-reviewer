@@ -4,7 +4,6 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -300,7 +299,10 @@ def test_v2_reviewer_applies_and_cleans_up(launch_host, activate_host, model_ser
         reviewer_id = records[-1]["reviewerSessionID"]
         retained = request("/api/session/" + reviewer_id)["data"]
         isolated = Path(retained["location"]["directory"])
-        assert isolated.parent == Path(tempfile.gettempdir()) and isolated.name.startswith("opencode-reviewer-")
+        # The host applies config from parent directories, so none may be shared.
+        private = Path(host["env"]["HOME"]) / ".local/share/opencode/permission-reviewer-isolated-v2"
+        assert isolated.parent == private and isolated.name.startswith("opencode-reviewer-")
+        assert private.stat().st_mode & 0o777 == 0o700
         assert isolated != host["project"]
         assert (isolated / "index.js").exists()
         assert "permission_reviewer_result" in json.dumps(request(f"/api/session/{reviewer_id}/context"))

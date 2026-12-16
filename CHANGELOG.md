@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Shell-classified actions whose exact input is a code payload
+  (`{ code, language }`) are recognized as complete action evidence instead of
+  being escalated as truncated.
+
 ## [2.6.0] - 2026-12-16
 
 ### Added

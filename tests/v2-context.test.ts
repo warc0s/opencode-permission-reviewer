@@ -40,6 +40,39 @@ test("native resources are never promoted into commands and shared source IDs do
   )
 })
 
+test("a shell-classified code action is complete when the exact input carries code", () => {
+  const input = {
+    action: "shell",
+    sessionID: "ses_code",
+    effect: "ask" as const,
+    resources: [],
+    source: { type: "tool" as const, messageID: "message_code", id: "call_code" },
+    metadata: {},
+  }
+  const scope = {
+    reviewID: "review_code",
+    generation: "generation",
+    directory: "/workspace",
+    hostVersion: "2.0.3",
+  }
+  const python = normalizeV2Permission(input, scope, { code: "print(1)", language: "python" })
+  expect(python.actionEvidenceComplete).toBe(true)
+  expect(python.request.metadata.command).toBeUndefined()
+  expect(python.request.metadata.toolInput).toEqual({ code: "print(1)", language: "python" })
+
+  const shell = normalizeV2Permission(
+    input,
+    { ...scope, reviewID: "review_shell" },
+    { code: "printf safe", language: "shell" },
+  )
+  expect(shell.actionEvidenceComplete).toBe(true)
+  expect(shell.request.metadata.command).toBe("printf safe")
+
+  expect(
+    normalizeV2Permission(input, scope, { code: "   ", language: "python" }).actionEvidenceComplete,
+  ).toBe(false)
+})
+
 test("context preserves fork provenance and marks omitted history without inventing user orders", async () => {
   const controller = new AbortController()
   const ctx = {

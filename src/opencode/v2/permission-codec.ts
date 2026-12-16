@@ -25,11 +25,25 @@ export function normalizeV2Permission(
     metadata.toolInput = exactInput
     if (permission === "bash" && typeof exactInput.command === "string")
       metadata.command = exactInput.command
+    else if (
+      permission === "bash" &&
+      typeof exactInput.code === "string" &&
+      exactInput.code.trim().length > 0 &&
+      typeof exactInput.language === "string" &&
+      ["shell", "bash", "sh"].includes(exactInput.language)
+    )
+      metadata.command = exactInput.code
   }
   // A permission resource is a matching constraint, never the command itself.
+  // A tool the host classifies as shell may supply its action as code instead
+  // of a command; the exact input is the complete action in that case.
+  const codeAction =
+    permission === "bash" &&
+    typeof exactInput?.code === "string" &&
+    exactInput.code.trim().length > 0
   const actionEvidenceComplete =
     permission === "bash"
-      ? typeof metadata.command === "string" && metadata.command.trim().length > 0
+      ? (typeof metadata.command === "string" && metadata.command.trim().length > 0) || codeAction
       : exactInput !== undefined
   return {
     ...scope,

@@ -397,6 +397,12 @@ async function shellChanges(
   return passedOn && acts
 }
 
+/** The tool call behind a request, as the session transcript records it. */
+export interface RequestingCall {
+  tool: string
+  input: Record<string, unknown>
+}
+
 /** Whether a request can change the user's global OpenCode configuration, which
  *  also holds this plugin's rules. A shell command that names it is included
  *  unless it plainly only reads. A path assembled at run time can still escape
@@ -407,6 +413,7 @@ export async function changesProtectedConfig(
     directory: string
     worktree: string
     parsed?: ParsedCommand | undefined
+    call?: RequestingCall | undefined
   },
 ): Promise<boolean> {
   if (READ_PERMISSIONS.has(request.permission)) return false
@@ -418,6 +425,19 @@ export async function changesProtectedConfig(
       targets,
       context.parsed,
     )
+  if (request.permission === "external_directory" && context.call !== undefined) {
+    // This permission guards reads and writes alike; the call tells them apart.
+    const { tool, input } = context.call
+    if (READ_PERMISSIONS.has(tool)) return false
+    const command = request.metadata.command ?? input.command
+    if ((tool === "bash" || tool === "shell") && typeof command === "string")
+      return shellChanges(
+        command,
+        statedShellWorkdir({ ...request, metadata: { toolInput: input } }, context.directory),
+        targets,
+        parseCommand(command),
+      )
+  }
   const files = FILE_PERMISSIONS.has(request.permission)
   // V1 reports an edited file relative to the worktree.
   const bases = [context.directory, context.worktree]

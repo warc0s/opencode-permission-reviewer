@@ -36,13 +36,17 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-async function review(input: Partial<PermissionRequest>, overrides: Partial<ReviewerConfig> = {}) {
+async function review(
+  input: Partial<PermissionRequest>,
+  overrides: Partial<ReviewerConfig> = {},
+  messages: unknown[] = [],
+) {
   let reviewed = false
   const settings = { ...DEFAULT_CONFIG, ...overrides }
   const result = await evaluateReview(request(input), settings, {
     collect: (pending) =>
       assembleEvidence(pending, [], {
-        client: { messages: async () => [], session: async () => ({ id: "ses_main" }) },
+        client: { messages: async () => messages, session: async () => ({ id: "ses_main" }) },
         directory: project,
         worktree: project,
         config: settings,
@@ -65,6 +69,37 @@ const edit = (permission: string, patterns: string[], metadata: Record<string, u
   review({ permission, patterns, metadata })
 
 describe("changes to the global OpenCode configuration", () => {
+  test("access to the directory is judged by the tool that asks for it", async () => {
+    const file = join(config, "opencode.json")
+    const access = async (tool: string, input: Record<string, unknown>, callID = "call_1") => {
+      const result = await review(
+        {
+          permission: "external_directory",
+          patterns: [join(config, "*")],
+          metadata: {},
+          tool: { messageID: "msg_1", callID: "call_1" },
+        },
+        {},
+        [
+          {
+            info: { id: "msg_1", role: "assistant" },
+            parts: [{ type: "tool", callID, tool, state: { status: "running", input } }],
+          },
+        ],
+      )
+      return result.reviewed
+    }
+    expect(await access("read", { filePath: file })).toBe(true)
+    expect(await access("grep", { pattern: "x", path: config })).toBe(true)
+    expect(await access("bash", { command: `cat ${file}` })).toBe(true)
+    expect(await access("shell", { command: "cat opencode.json", workdir: config })).toBe(true)
+    expect(await access("shell", { command: "rm opencode.json", workdir: config })).toBe(false)
+    expect(await access("bash", { command: `echo x > ${file}` })).toBe(false)
+    expect(await access("edit", { filePath: file })).toBe(false)
+    expect(await access("mcp_read", { path: file })).toBe(false)
+    expect(await access("read", { filePath: file }, "call_other")).toBe(false)
+  })
+
   test("file tools never reach the model", async () => {
     const file = join(config, "permission-reviewer.jsonc")
     const cases: Array<Parameters<typeof edit>> = [

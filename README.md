@@ -785,8 +785,9 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
   real path, links included. Each shell command is judged by what it does with
   the folder: reading it, copying from it, or mentioning it in a commit message
   is reviewed as usual. A path assembled at run time can escape this check and is
-  reviewed like any other command. `explain` shows `protectedConfig` when the
-  rule applies.
+  reviewed like any other command. Like every review, this needs OpenCode to ask:
+  with `edit` or `bash` set to `allow` the plugin never sees the request.
+  `explain` shows `protectedConfig` when the rule applies.
 - A manual reply that arrives while a review is in flight **supersedes** it: the
   reviewer stops without replying or resurrecting a UI state.
 - Approvals are silent to the primary agent (no tool-result annotation); denials

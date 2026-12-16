@@ -1,4 +1,9 @@
-import type { PermissionRequest, ReviewEnvelope, ReviewerConfig } from "../types.ts"
+import type {
+  MessageWithParts,
+  PermissionRequest,
+  ReviewEnvelope,
+  ReviewerConfig,
+} from "../types.ts"
 import {
   buildIntentHistory,
   buildTranscript,
@@ -28,7 +33,7 @@ import {
   ScriptAnalysisRegistry,
 } from "../verified-ssh-script.ts"
 import { REVIEWER_PROMPT_VERSION } from "../policy.ts"
-import { changesProtectedConfig } from "../protected-config.ts"
+import { changesProtectedConfig, type RequestingCall } from "../protected-config.ts"
 
 export interface EvidenceAssemblyContext {
   client: OpenCodeClientLike | ContextReader
@@ -38,6 +43,21 @@ export interface EvidenceAssemblyContext {
   /** Live ask-decision capture, when enabled. Enrichment-only. */
   askDecisions?: AskDecisionSource
   scriptRegistry?: ScriptAnalysisRegistry
+}
+
+/** The tool call that raised the request, once its input is complete. */
+function requestingCall(
+  request: PermissionRequest,
+  messages: MessageWithParts[],
+): RequestingCall | undefined {
+  const source = request.tool
+  if (!source?.messageID || !source.callID) return
+  const part = messages
+    .find((message) => message.info.id === source.messageID)
+    ?.parts.find((item) => item.type === "tool" && item.callID === source.callID)
+  const input = (part?.state as { input?: unknown } | undefined)?.input
+  if (typeof part?.tool !== "string" || typeof input !== "object" || input === null) return
+  return { tool: part.tool, input: input as Record<string, unknown> }
 }
 
 /**
@@ -122,6 +142,7 @@ export async function assembleEvidence(
     directory: ctx.directory,
     worktree: ctx.worktree,
     parsed,
+    call: requestingCall(request, messages),
     // A failed check must not look like a harmless request.
   }).catch(() => true)
 

@@ -247,8 +247,11 @@ function matchesReviewerModel(echoed: string, config: ReviewerConfig): boolean {
   const slash = config.model.indexOf("/")
   const providerID = config.model.slice(0, Math.max(slash, 0))
   const modelID = config.model.slice(slash + 1)
+  const provider = config.systemOneProvider
   const generic =
-    config.systemOneProvider?.providerID === providerID && !isSystemOneReviewerModel(config.model)
+    provider?.providerID === providerID &&
+    (provider.modelIDs === undefined || provider.modelIDs.includes(modelID)) &&
+    !isSystemOneReviewerModel(config.model)
   if (generic && echoed.startsWith(`${modelID}-`))
     return /^\d{8}$/.test(echoed.slice(modelID.length + 1))
   if (generic || providerID === "liquid-ai" || providerID === "baseten") return echoed === modelID

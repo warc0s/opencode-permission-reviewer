@@ -358,9 +358,10 @@ lists `models`.
 - The response must name the model ID you configured, so use that ID rather than
   an alias. A gateway may append the release date, as OpenRouter does
   (`<model>-20261101`).
-- Every model under the provider ID uses the System One API. To use a chat model
-  from the same server as `escalationReviewer`, define it under another provider
-  ID.
+- Every model under the provider ID uses the System One API unless `modelIDs`
+  lists the claimed decision models. Scope it with `modelIDs` (for example
+  `"modelIDs": ["decision-1"]`) to keep a chat model from the same server usable
+  as `escalationReviewer`.
 
 Models differ in how confident their answers are. Tune the gates an automatic
 allow must pass in your global config, in either direction:
@@ -459,7 +460,7 @@ Every option is optional. Numeric/string options are clamped to safe bounds.
 | `variant`                                        | `medium`                                                  | non-empty string                    | Reasoning variant passed to OpenCode                                                              |
 | `outputFormat`                                   | `json_schema`                                             | `json_schema` / `text`              | How the reviewer returns its decision (`text` for models without structured output)               |
 | `escalationReviewer`                             | unset                                                     | trusted object                      | Optional reasoning reviewer for valid but difficult Jev decisions                                 |
-| `systemOneProvider`                              | unset                                                     | trusted object                      | Generic System One endpoint: `providerID`, optional `baseURL` / `apiKeyEnv` / `allowInsecureHTTP` |
+| `systemOneProvider`                              | unset                                                     | trusted object                      | Generic endpoint: `providerID`, optional `modelIDs`, `baseURL`, `apiKeyEnv`, `allowInsecureHTTP`. |
 | `timeoutMs`                                      | `120000`                                                  | `5000`–`600000`                     | Review timeout; put shared V1 settings in the global config                                       |
 | `confidenceThreshold`                            | `0.7`                                                     | `0.5`–`1`                           | Minimum confidence to auto-act; below it escalates                                                |
 | `systemOneConfidenceThreshold`                   | `0.4`                                                     | `0.3`–`1`                           | Calibrated Jev outcome-confidence floor; below it escalates                                       |

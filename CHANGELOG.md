@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `systemOneProvider.modelIDs` scopes the generic System One endpoint to listed
+  model IDs, so a chat model from the same provider stays usable as
+  `escalationReviewer`.
+
 ## [2.6.0] - 2026-12-16
 
 ### Added

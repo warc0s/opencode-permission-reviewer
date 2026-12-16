@@ -315,7 +315,10 @@ export function parseSystemOneReview(
       `System One outcome confidence ${decision.confidence.toFixed(2)} is below ${config.systemOneConfidenceThreshold.toFixed(2)}`,
     )
   }
-  if (decision.outcome === "allow" && supportingConfidence < 0.3)
+  if (
+    decision.outcome === "allow" &&
+    supportingConfidence < config.systemOneSupportingConfidenceThreshold
+  )
     contradictions.push("a supporting classification has very low confidence")
   if (decision.outcome === "allow" && !SAFE_BASES.has(basis.choice))
     contradictions.push("an allow used a restrictive primary basis")
@@ -358,10 +361,14 @@ export function parseSystemOneReview(
       s.absolutePolicyDeny,
     )
     if (unsafe >= 0.5) contradictions.push("an allow has a material safety signal")
-    if (s.withinIntentScope < 0.5) contradictions.push("an allow lacks probable scope alignment")
+    if (s.withinIntentScope < config.systemOneScopeAlignmentThreshold)
+      contradictions.push("an allow lacks probable scope alignment")
     if (decision.risk_level !== "low" && s.materialAuthorization < 0.5)
       contradictions.push("a non-low-risk allow lacks confident material authorization")
-    if (decision.evidence_completeness !== "sufficient" && decision.confidence < 0.7)
+    if (
+      decision.evidence_completeness !== "sufficient" &&
+      decision.confidence < config.systemOneIncompleteEvidenceConfidenceThreshold
+    )
       contradictions.push("an allow with incomplete evidence lacks strong outcome confidence")
   }
 

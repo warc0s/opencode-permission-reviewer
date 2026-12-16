@@ -10,7 +10,7 @@ import { assert, sha256 } from "./util.mjs"
 export const PINNED_BLOBS = {
   "src/policy.ts": "72dc68cc8de6f536b196e3ffbe840f8b2236cd01",
   "src/context.ts": "33daf9e5ac2c02d7e12cf4f8057cb1dc34a685fe",
-  "src/config.ts": "60671367330ecf94f1c8329dfc9910a56d286849",
+  "src/config.ts": "f4a876fef0e7ac2a749df83a78d3c44020dc719c",
   "src/decision.ts": "ad3443f3bf2ca1b34b3b23e8115c79148e19238b",
   "src/policy/policy-engine.ts": "b4470dc188d956cc0ed25454c2d34465110fe1be",
   "src/escalation.ts": "947f5ed665600927e21be343995cdc4993a45f5a",
@@ -21,7 +21,7 @@ export const PINNED_BLOBS = {
   "src/capability/bash-analyzer.ts": "86e5b6eabba376a087a99fed4cfa13185c9819ca",
   "src/shell-lexer.ts": "eaf40e0f9a66f82e61ff4c38532c103c37f82759",
   "src/capability/heredoc-extractor.ts": "de3c1bb00f5d7e430c86845455ce6de6b1c94f6c",
-  "src/system-one/review.ts": "9a03124a56b76ac96b97f6e2ab830fea9a04361e",
+  "src/system-one/review.ts": "188462edb13f029daa3c2e1660a5b205251f4fae",
 }
 const gitBlob = (bytes) =>
   createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")

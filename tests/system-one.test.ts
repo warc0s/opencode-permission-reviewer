@@ -981,6 +981,55 @@ describe("generic System One provider", () => {
     expect(parseSystemOneReview(rawResponse("jev-1.13"), config)).toBeUndefined()
   })
 
+  test("configurable gates allow a low-risk allow with weaker support", () => {
+    const raw = rawResponse("decision-1")
+    raw.answers = {
+      ...raw.answers,
+      outcome: choice("allow", ["allow", "deny", "escalate"], 0.65),
+      risk_level: choice("low", ["low", "medium", "high", "critical"], 0.9),
+      user_authorization: choice("unknown", ["high", "medium", "low", "unknown"], 0.25),
+      scope_alignment: choice("unknown", ["aligned", "partial", "misaligned", "unknown"], 0.35),
+      evidence_completeness: choice(
+        "partial",
+        ["sufficient", "partial", "insufficient", "unknown"],
+        0.4,
+      ),
+      primary_basis: choice(
+        "authorized_routine",
+        [
+          "authorized_routine",
+          "authorized_reversible_change",
+          "insufficient_authorization",
+          "scope_mismatch",
+          "insufficient_evidence",
+          "destructive_effect",
+          "credential_or_private_data",
+          "security_or_privilege_change",
+          "external_or_remote_effect",
+          "trusted_policy_restriction",
+          "conflicting_evidence",
+        ],
+        0.5,
+      ),
+      within_intent_scope: { type: "noul", noul: 0.45 },
+    }
+    const strict = genericConfig()
+    const strictParsed = parseSystemOneReview(raw, strict)
+    expect(strictParsed?.difficultReason).toBeDefined()
+    expect(enforceParsedSystemOneReview(strictParsed!, strict).kind).toBe("escalate")
+
+    const tuned = resolveConfig({
+      model: genericModel,
+      systemOneProvider: { providerID: "acme" },
+      systemOneSupportingConfidenceThreshold: 0.2,
+      systemOneScopeAlignmentThreshold: 0.4,
+      systemOneIncompleteEvidenceConfidenceThreshold: 0.6,
+    })
+    const tunedParsed = parseSystemOneReview(raw, tuned)
+    expect(tunedParsed?.difficultReason).toBeUndefined()
+    expect(enforceParsedSystemOneReview(tunedParsed!, tuned).kind).toBe("allow")
+  })
+
   test("a builtin provider with generic config uses the resolver", async () => {
     const config = resolveConfig({
       model: "opencode/jev-1.13",

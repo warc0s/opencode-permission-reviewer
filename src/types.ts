@@ -172,6 +172,12 @@ export interface ReviewerConfig {
   /** Minimum combined non-escalate probability for routing an explicit
    *  System One escalation to the optional reasoning reviewer. */
   systemOneReasoningThreshold: number
+  /** Minimum supporting-classification confidence for an automatic allow. */
+  systemOneSupportingConfidenceThreshold: number
+  /** Minimum intent-scope probability for an automatic allow. */
+  systemOneScopeAlignmentThreshold: number
+  /** Outcome-confidence floor for an allow with incomplete evidence. */
+  systemOneIncompleteEvidenceConfidenceThreshold: number
   timeoutMs: number
   /** Total review budget, including context, queueing, and retries. */
   reviewBudgetMs?: number

@@ -3,3 +3,10 @@
 export function interpreterFamily(name: string): string {
   return name.replace(/^(python|node|ruby|perl|php|lua|tclsh|wish)\d+(?:\.\d+)*t?$/, "$1")
 }
+
+/** Like `interpreterFamily`, also for versioned tools: `pip3.12`, `pytest-3`. */
+export function executableFamily(name: string): string {
+  return interpreterFamily(name)
+    .replace(/^pip3?(?:\.\d+)+$/, "pip3")
+    .replace(/^(pytest|py\.test)-\d+(?:\.\d+)*$/, "$1")
+}

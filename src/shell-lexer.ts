@@ -171,7 +171,20 @@ const VALUE_OPTIONS: Record<string, Set<string>> = {
     "--monotonic",
     "--boottime",
   ]),
-  run0: new Set(["--unit", "--service", "--slice", "--setenv", "--chdir"]),
+  run0: new Set([
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-D",
+    "--chdir",
+    "-p",
+    "--property",
+    "--unit",
+    "--service",
+    "--slice",
+    "--setenv",
+  ]),
   // systemd-run mostly uses = forms (self-contained tokens); the flags listed
   // here also accept a separate value token that must not be mistaken for the
   // wrapped command.
@@ -243,6 +256,8 @@ const VALUE_OPTIONS: Record<string, Set<string>> = {
 
 const SHELL_BINARIES = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish"])
 const SU_BINARIES = new Set(["su", "runuser", "super"])
+/** Wrappers with their own peeling rules in `walk`. */
+const COMMAND_WRAPPERS = new Set(["timeout", "script", "ssh", "busybox", "chroot", ...SU_BINARIES])
 
 /** Ceiling on command-string re-entry (`sh -c`, `env -S`, ssh, busybox,
  *  chroot). Deeper nesting than this is not a legitimate review shape; the
@@ -313,7 +328,11 @@ export function sshValueOption(token: string): { option: string; attached?: stri
   }
   return
 }
-const SHELL_KEYWORDS = new Set(["{", "}", "(", ")", "then", "else", "do", "elif", "!"])
+/** Words that can stand before a command in the same segment. The command after
+ *  `if`, `while`, or `until` runs like any other. */
+export const SHELL_KEYWORDS: ReadonlySet<string> = new Set(
+  "{ } ( ) ! if then elif else while until do coproc".split(" "),
+)
 
 function basename(exe: string): string {
   const slash = exe.lastIndexOf("/")
@@ -469,8 +488,16 @@ export function lexSegments(command: string, state?: { tokensRemaining: number }
         endedBy = `${c}${c}`
         i += 1
       }
+      // A line break after `&&`, `||`, or `|` continues the list, so the
+      // operator still links the two commands.
+      const continues =
+        endedBy === ";" &&
+        c !== ";" &&
+        !hasToken &&
+        tokens.length === 0 &&
+        ["&&", "||", "|"].includes(lastSeparator ?? "")
       flushSegment(endedBy)
-      lastSeparator = endedBy
+      if (!continues) lastSeparator = endedBy
       i += 1
       continue
     }
@@ -537,6 +564,8 @@ export interface EffectiveCommandsAnalysis {
   commands: ShellToken[][]
   /** Redirections removed from each effective command, in matching order. */
   redirections: ShellRedirection[][]
+  /** Names of the wrappers removed before a command, such as `sudo` or `ssh`. */
+  wrappers: string[]
   truncated: boolean
 }
 
@@ -549,10 +578,15 @@ export function analyzeEffectiveCommands(
 ): EffectiveCommandsAnalysis {
   const out: ShellToken[][] = []
   const redirections: ShellRedirection[][] = []
-  const state = { truncated: false }
+  const state = { truncated: false, wrappers: new Set<string>() }
   const b = budget ?? newAnalysisBudget()
   walk(segment.tokens, out, redirections, [], 0, state, b)
-  return { commands: out, redirections, truncated: state.truncated }
+  return {
+    commands: out,
+    redirections,
+    wrappers: [...state.wrappers],
+    truncated: state.truncated,
+  }
 }
 
 function walk(
@@ -561,7 +595,7 @@ function walk(
   redirectionOut: ShellRedirection[][],
   inheritedRedirections: ShellRedirection[],
   depth: number,
-  state: { truncated: boolean },
+  state: { truncated: boolean; wrappers: Set<string> },
   budget: AnalysisBudget,
 ): void {
   // Depth and expansion budget: recursion here is driven by the (untrusted)
@@ -581,6 +615,11 @@ function walk(
   const commandRedirections = [...inheritedRedirections, ...normalized.redirections]
   let i = 0
   while (i < tokens.length && SHELL_KEYWORDS.has(tokens[i]!.value)) i += 1
+  // `function name { command` defines a body that runs like any other.
+  if (tokens[i]?.value === "function") {
+    i += 2
+    while (i < tokens.length && SHELL_KEYWORDS.has(tokens[i]!.value)) i += 1
+  }
 
   // Consume leading VAR=value assignments (env-style, only at the head).
   while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]!.value)) i += 1
@@ -591,6 +630,7 @@ function walk(
       break
     }
     const base = basename(tok.value)
+    if (TRANSPARENT_WRAPPERS.has(base) || COMMAND_WRAPPERS.has(base)) state.wrappers.add(base)
     if (base === "env") {
       // `env -S 'command string'` (or unquoted: `env -S cmd args…`) carries a
       // parsed command line, and any operands after the string are appended to

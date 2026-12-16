@@ -640,6 +640,10 @@ export interface ParsedCommand {
   segments: import("./shell-lexer.ts").ShellSegment[]
   /** Effective commands (wrappers peeled) per segment. */
   effective: import("./shell-lexer.ts").ShellToken[][]
+  /** Index in `segments` of the segment each effective command came from. */
+  effectiveSegments: number[]
+  /** Names of the wrappers removed from the effective commands. */
+  wrappers: string[]
   /** Redirections grouped by segment index. */
   redirections: Redirection[][]
   /** Heredocs extracted before lexing. */

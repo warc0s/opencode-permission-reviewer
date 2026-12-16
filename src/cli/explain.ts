@@ -36,6 +36,7 @@ import type { PermissionRequest, PermissionToolSource, ReviewerConfig } from "..
 import { includeEvidenceFile } from "../ssh-evidence.ts"
 import { renderVerifiedSshScriptCommand, VERIFIED_SCRIPT_LIMIT } from "../verified-ssh-script.ts"
 import { redactSecrets } from "../redact.ts"
+import { statedShellWorkdir } from "../evidence/shell-workdir.ts"
 
 // Guarded so importing the module (e.g. via the "./cli" export or in tests)
 // never triggers the CLI or kills the importing process; only a direct
@@ -224,7 +225,12 @@ Reads a permission request JSON, runs the capability analyzer and policy engine
   }
   if (request.permission === "bash" && command.trim()) {
     const parsedCmd = parseCommand(command)
-    const capability = analyzeCapability(parsedCmd, directory, worktree)
+    const capability = analyzeCapability(
+      parsedCmd,
+      directory,
+      worktree,
+      statedShellWorkdir({ ...request, metadata: request.metadata ?? {} }, directory) ?? null,
+    )
     const policyTrace = evaluatePolicy(capability, undefined, config, config.policyRules)
     result.capability = capability
     result.policyTrace = policyTrace

@@ -33,14 +33,18 @@ export function parseCommand(rawCommand: string): ParsedCommand {
   const segments = lex.segments
   const effective: ShellToken[][] = []
   const redirections: Redirection[][] = []
+  const effectiveSegments: number[] = []
+  const wrappers = new Set<string>()
   let analysisTruncated = lex.truncated
   const budget = newAnalysisBudget()
-  for (const segment of segments) {
+  for (const [segmentIndex, segment] of segments.entries()) {
     const analysis = analyzeEffectiveCommands(segment, budget)
     analysisTruncated = analysisTruncated || analysis.truncated
+    for (const wrapper of analysis.wrappers) wrappers.add(wrapper)
     for (let index = 0; index < analysis.commands.length; index += 1) {
       const cmd = analysis.commands[index]!
       effective.push(cmd)
+      effectiveSegments.push(segmentIndex)
       redirections.push(analysis.redirections[index] ?? extractRedirections(cmd))
     }
   }
@@ -52,6 +56,8 @@ export function parseCommand(rawCommand: string): ParsedCommand {
     sanitizedCommand,
     segments,
     effective,
+    effectiveSegments,
+    wrappers: [...wrappers],
     redirections,
     heredocs,
     hasDynamicConstructs: dynamic,

@@ -110,7 +110,7 @@ export async function assembleEvidence(
           parsed,
           ctx.directory,
           ctx.worktree,
-          statedShellWorkdir(request, ctx.directory),
+          statedShellWorkdir(request, ctx.directory) ?? null,
         )
       } catch {
         // Static analysis is best-effort; absence is non-fatal.

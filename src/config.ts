@@ -644,14 +644,13 @@ export function isSystemOneReviewerModel(
     ((parsed.providerID === "opencode" || parsed.providerID === "typesafe-ai") &&
       /^jev(?:-|$)/.test(parsed.modelID)) ||
     (parsed.providerID === "commandcode" && parsed.modelID === "typesafe/jev") ||
-    (parsed.providerID === "liquid-ai" &&
-      (parsed.modelID === "d1" || parsed.modelID === "d1-ultra")) ||
-    (parsed.providerID === "baseten" && BASETEN_DECISION_MODELS.has(parsed.modelID))
+    (parsed.providerID === "liquid-ai" && LIQUID_DECISION_MODEL.test(parsed.modelID)) ||
+    (parsed.providerID === "baseten" && BASETEN_DECISION_MODEL.test(parsed.modelID))
   )
 }
 
-/** Baseten's System One decision models (elephant-1 and mammoth-1). */
-export const BASETEN_DECISION_MODELS: ReadonlySet<string> = new Set([
-  "decision-models/baseten-elephant-9b-latest",
-  "decision-models/baseten-mammoth-27b-latest",
-])
+/** Liquid's System One family: d1, d1-ultra, d1.3-ultra, and later releases. */
+const LIQUID_DECISION_MODEL = /^d\d+(?:[.-][a-z0-9.-]+)?$/
+
+/** Baseten's own System One decision models; its chat models use other names. */
+const BASETEN_DECISION_MODEL = /^decision-models\/baseten-[a-z0-9.-]+$/

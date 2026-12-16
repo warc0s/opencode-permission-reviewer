@@ -20,9 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `systemOneIncompleteEvidenceConfidenceThreshold` tune the deterministic
   System One allow gates. The defaults keep the previous behavior, and project
   config can only raise them.
+- New Liquid `d*` and Baseten `decision-models/baseten-*` releases are recognized
+  as System One models without a plugin update.
+- The generic System One provider accepts an answer that appends the release date
+  to the configured model name, as OpenRouter does.
 
 ### Security
 
+- Requests that can change the global OpenCode configuration (`~/.config/opencode`
+  or `$XDG_CONFIG_HOME/opencode`) always go to the user, or are denied with
+  `escalationMode: "deny"`. Before, a reviewer approval was enough for an agent to
+  edit the reviewer's own rules, which took effect at the next start.
 - On OpenCode V2, the isolated reviewer location moved from the system temporary
   directory to a private directory under `~/.local/share/opencode/`. OpenCode
   also applies config found in parent directories, so a file planted in `/tmp` by
@@ -35,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `doctor` lists the reasons when an invalid trusted config disables automatic
   approval.
 - Bumped `@opencode/client` to 2.5.1.
+- Development dependencies no longer carry critical or high severity advisories.
 - Verified with OpenCode V2 2.5.1, the current `latest`; V1 stays on 1.19.6.
 
 ### Fixed

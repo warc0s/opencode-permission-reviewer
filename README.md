@@ -258,6 +258,9 @@ Team, or Provider; the Go plan has no Provider API access. Use a Command Code
 API key from Studio in `CMD_API_KEY`. Jev is a headless decision model there,
 so it cannot be selected as an interactive Command Code chat model.
 
+Other models of the same families (`liquid-ai/d<version>` and
+`baseten/decision-models/baseten-*`) are also recognized as they are released.
+
 Liquid AI's d1 and Baseten's mammoth-1 and elephant-1 decision models use the
 same typed System One questions and the same thresholds as Jev. On the synthetic
 PRB-600 corpus, `baseten/decision-models/baseten-mammoth-27b-latest` scored
@@ -352,8 +355,9 @@ lists `models`.
 - For a new model at a provider in the table above, such as
   `baseten/<new-model>`, the provider ID is enough: its usual environment variable
   and endpoint apply.
-- The response must echo the exact model ID you configured, so use that ID rather
-  than an alias.
+- The response must name the model ID you configured, so use that ID rather than
+  an alias. A gateway may append the release date, as OpenRouter does
+  (`<model>-20261101`).
 - Every model under the provider ID uses the System One API. To use a chat model
   from the same server as `escalationReviewer`, define it under another provider
   ID.
@@ -637,7 +641,8 @@ transport **never changes the safety decision**.
    enforcement boundary then disposes every internal `escalate` according to
    `escalationMode` (`manual` → human; `deny` → reject with the original reason).
    V2 also denies requests invalidated by cancellation, review deadline, or
-   loss of the host event connection.
+   loss of the host event connection. Requests that can change your global
+   OpenCode configuration never reach the model: only you can approve them.
 6. V1 approvals reply `once` (never `always`); V2 approvals return `allow` from
    the evaluation hook. Both continue **silently** if the host applies the
    decision: the
@@ -768,6 +773,13 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
   (including privilege-prefixed and command-string forms such as
   `sudo rm -rf /`, `sh -c 'rm -rf /'`, `ssh host rm -rf /`) and direct
   credential-file export before any model call.
+- **Changes to your global OpenCode configuration always go to you.** The
+  `opencode` folder in `~/.config` or `$XDG_CONFIG_HOME` holds this plugin's
+  rules as well as your plugins and providers, so no model may approve an edit to
+  it, and `escalationMode: "deny"` rejects one. File edits are matched by their
+  real path, links included. A shell command that names the folder counts unless
+  it plainly only reads. A path assembled at run time can escape this check and
+  is reviewed like any other command.
 - A manual reply that arrives while a review is in flight **supersedes** it: the
   reviewer stops without replying or resurrecting a UI state.
 - Approvals are silent to the primary agent (no tool-result annotation); denials

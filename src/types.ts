@@ -239,6 +239,9 @@ export interface ReviewEnvelope {
   verifiedScript?: import("./verified-ssh-script.ts").VerifiedScriptEvidence
   sshAudit: NonNullable<ReviewAuditRecord["ssh"]>
   preflightDenial?: string
+  /** The request can change the user's global OpenCode configuration. Blocking:
+   *  it goes to the user without a model review. */
+  protectedConfig?: boolean
   /** Agent-aware context (actor, lineage, intent). Observe-only: flows into the
    *  reviewer prompt and audit as evidence, never into enforcement decisions.
    *  Optional so older callers/tests still compile. */

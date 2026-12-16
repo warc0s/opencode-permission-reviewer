@@ -28,6 +28,7 @@ import {
   ScriptAnalysisRegistry,
 } from "../verified-ssh-script.ts"
 import { REVIEWER_PROMPT_VERSION } from "../policy.ts"
+import { changesProtectedConfig } from "../protected-config.ts"
 
 export interface EvidenceAssemblyContext {
   client: OpenCodeClientLike | ContextReader
@@ -117,6 +118,13 @@ export async function assembleEvidence(
     }
   }
 
+  const protectedConfig = await changesProtectedConfig(request, {
+    directory: ctx.directory,
+    worktree: ctx.worktree,
+    parsed,
+    capability,
+  })
+
   const contextMs = performance.now() - contextStart
 
   const enrichmentStart = performance.now()
@@ -203,6 +211,7 @@ export async function assembleEvidence(
     ...(verifiedScript === undefined ? {} : { verifiedScript }),
     sshAudit,
     ...(preflightDenial === undefined ? {} : { preflightDenial }),
+    ...(protectedConfig ? { protectedConfig } : {}),
     actor: actor.actor,
     lineage: actor.lineage,
     intent: actor.intent,

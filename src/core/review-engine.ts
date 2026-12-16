@@ -8,6 +8,7 @@ import { emergencyBrakeReason } from "../emergency-brake.ts"
 import { evaluatePolicy } from "../policy/policy-engine.ts"
 import { applyEscalationDisposition } from "../escalation.ts"
 import { sourceCommand } from "../evidence/source-command.ts"
+import { PROTECTED_CONFIG_REASON } from "../protected-config.ts"
 
 export interface ReviewEnginePorts {
   collect(request: PermissionRequest): Promise<ReviewEnvelope>
@@ -75,6 +76,18 @@ export async function evaluateReview(
     }
   }
   if (!ports.active()) return superseded()
+  // No model may approve a change to the configuration that governs it.
+  if (envelope.protectedConfig === true) {
+    return applyEscalationDisposition(
+      {
+        kind: "escalate",
+        reason: PROTECTED_CONFIG_REASON,
+        decisionSource: "deterministic-policy",
+      },
+      config,
+      "general",
+    )
+  }
   // Static-analysis limits gate BEFORE the model runs: a command whose
   // structure could not be fully analyzed must not spend a review (and a
   // simulated model allow must not bypass the protection). The reviewer is

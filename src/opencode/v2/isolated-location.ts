@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { mkdtemp, writeFile, rm } from "node:fs/promises"
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
 import type { OpenCodeClient } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
+import { ensurePrivateDirectory } from "../private-directory.ts"
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]
 type Activate = (ctx: Context) => Promise<() => Promise<void>>
+/** Beside the V1 directory, never inside it: the host would apply its config. */
+const DEFAULT_BASE = "~/.local/share/opencode/permission-reviewer-isolated-v2"
+const PREFIX = "opencode-reviewer-"
+const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000
 const KEY = "opencode-permission-reviewer.isolated-activation"
 const symbol = Symbol.for(KEY)
 const globals = globalThis as typeof globalThis & { [symbol]: Map<string, Activate> | undefined }
@@ -20,16 +24,41 @@ process.once("exit", () => {
     try {
       rmSync(directory, { recursive: true, force: true })
     } catch {
-      // Temporary files can be reclaimed by the operating system.
+      // A later host process removes what this one leaves behind.
     }
   }
 })
 
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH"
+  }
+}
+
+/** Remove directories of host processes that were killed before their exit
+ *  handler ran. Best effort: cleanup must never block a review. */
+async function removeAbandoned(base: string): Promise<void> {
+  for (const name of await readdir(base).catch(() => [])) {
+    const pid = Number(new RegExp(`^${PREFIX}(\\d+)-`).exec(name)?.[1])
+    if (!Number.isInteger(pid) || processExists(pid)) continue
+    const directory = join(base, name)
+    const modified = await stat(directory).catch(() => undefined)
+    if (modified === undefined || Date.now() - modified.mtimeMs < ABANDONED_AFTER_MS) continue
+    await rm(directory, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 /** A host-loaded bootstrap registers only this backend's isolated hooks. */
 export async function createIsolatedLocation(
   activate: Activate,
+  base: string = DEFAULT_BASE,
 ): Promise<{ directory: string; pluginID: string; release(): void }> {
-  const directory = await mkdtemp(join(tmpdir(), "opencode-reviewer-"))
+  const root = await ensurePrivateDirectory(base)
+  await removeAbandoned(root)
+  const directory = await mkdtemp(join(root, `${PREFIX}${process.pid}-`))
   const key = randomUUID()
   const pluginID = `permission-reviewer-isolation-${key}`
   activations.set(key, async (ctx) => {

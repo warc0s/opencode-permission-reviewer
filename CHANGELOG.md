@@ -21,8 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   System One allow gates. The defaults keep the previous behavior, and project
   config can only raise them.
 
+### Security
+
+- On OpenCode V2, the isolated reviewer location moved from the system temporary
+  directory to a private directory under `~/.local/share/opencode/`. OpenCode
+  also applies config found in parent directories, so a file planted in `/tmp` by
+  another local process could load plugins or provider settings into it.
+
 ### Changed
 
+- The effective policy hash in audit records and `doctor` now covers the System
+  One thresholds, so it differs from the one earlier versions report.
+- `doctor` lists the reasons when an invalid trusted config disables automatic
+  approval.
 - Bumped `@opencode/client` to 2.5.1.
 - Verified with OpenCode V2 2.5.1, the current `latest`; V1 stays on 1.19.6.
 

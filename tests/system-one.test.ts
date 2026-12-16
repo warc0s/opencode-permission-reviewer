@@ -1039,6 +1039,147 @@ describe("generic System One provider", () => {
     expect(parse("commandcode/acme/decision", "commandcode", "typesafe/jev")).toBeUndefined()
   })
 
+  test("a benchmark model name without a provider keeps the Jev echo check", () => {
+    const config = resolveConfig({ model: "jev-1.13" })
+    expect(parseSystemOneReview(rawResponse("jev-1.13"), config)?.decision.outcome).toBe("allow")
+    expect(parseSystemOneReview(rawResponse("other-1"), config)).toBeUndefined()
+  })
+
+  test("a review answered by another model names it in the reason", async () => {
+    const review = async (raw: unknown) => {
+      const backend = new SystemOneReviewerBackend(
+        genericConfig(),
+        undefined,
+        undefined,
+        async () => raw,
+      )
+      return backend.review(envelope(), new ReviewAttempt("echo", 1_000))
+    }
+    const renamed = await review(rawResponse("Decision-1"))
+    expect(renamed).toMatchObject({ kind: "escalate", decisionSource: "failure-safe" })
+    expect(renamed.reason).toContain(`answered as model "Decision-1"`)
+    expect(renamed.reason).toContain("acme/decision-1")
+    const invalid = await review({ model: "decision-1", answers: {} })
+    expect(invalid.reason).toContain("missing, invalid, or ambiguous")
+  })
+
+  test("never follows a redirect from a generic endpoint", async () => {
+    const other: string[] = []
+    const elsewhere = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (request) => {
+        other.push(await request.text())
+        return Response.json(rawResponse("decision-1"))
+      },
+    })
+    const trusted = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => Response.redirect(`http://127.0.0.1:${elsewhere.port}/v1/systemone`, 307),
+    })
+    try {
+      const invoke = createSystemOneInvoker(genericConfig(), undefined, async () => ({
+        apiKey: "synthetic-acme-key",
+        baseURL: `http://127.0.0.1:${trusted.port}`,
+      }))
+      await expect(invoke(state(), new AbortController().signal)).rejects.toThrow(/307/)
+      expect(other).toEqual([])
+    } finally {
+      await trusted.stop(true)
+      await elsewhere.stop(true)
+    }
+  })
+
+  test("keeps a key echoed by the server out of the failure reason", async () => {
+    const key = "synthetic-acme-key"
+    const backend = new SystemOneReviewerBackend(
+      genericConfig(),
+      undefined,
+      undefined,
+      createSystemOneInvoker(
+        genericConfig(),
+        async () => Response.json({ error: { message: `bad key ${key}` } }, { status: 401 }),
+        async () => ({ apiKey: key, baseURL: "https://example.internal/api" }),
+      ),
+    )
+    const result = await backend.review(envelope(), new ReviewAttempt("echoed-key", 1_000))
+    expect(result.kind).toBe("escalate")
+    expect(result.reason).toContain("bad key [REDACTED]")
+    expect(result.reason).not.toContain(key)
+  })
+
+  test("a new model at a built-in provider needs only the provider ID", async () => {
+    const previous = process.env.BASETEN_API_KEY
+    process.env.BASETEN_API_KEY = "synthetic-baseten-key"
+    try {
+      const calls: string[][] = []
+      const invoke = (overrides: Record<string, unknown>, host?: { baseURL: string }) =>
+        createSystemOneInvoker(
+          resolveConfig({
+            model: "baseten/decision-models/new-1",
+            systemOneProvider: { providerID: "baseten", ...overrides },
+          }),
+          async (url, init) => {
+            calls.push([String(url), new Headers(init?.headers).get("authorization") ?? ""])
+            return Response.json(rawResponse("decision-models/new-1"))
+          },
+          async () => host,
+        )(state(), new AbortController().signal)
+
+      await invoke({})
+      await invoke({}, { baseURL: "https://inference.baseten.co/v1" })
+      expect(calls).toEqual(
+        Array(2).fill([
+          "https://inference.baseten.co/v1/systemone",
+          "Bearer synthetic-baseten-key",
+        ]),
+      )
+      // The built-in key must not travel to any other server.
+      await expect(invoke({ baseURL: "https://example.internal" })).rejects.toThrow(
+        /Missing credentials/,
+      )
+      await expect(invoke({}, { baseURL: "https://example.internal" })).rejects.toThrow(
+        /Missing credentials/,
+      )
+      expect(calls).toHaveLength(2)
+    } finally {
+      if (previous === undefined) delete process.env.BASETEN_API_KEY
+      else process.env.BASETEN_API_KEY = previous
+    }
+  })
+
+  test("a self-hosted Liquid model accepts the key of its own server", async () => {
+    const invoke = (baseURL: string) =>
+      createSystemOneInvoker(
+        resolveConfig({
+          model: "liquid-ai/d2",
+          systemOneProvider: { providerID: "liquid-ai", baseURL },
+        }),
+        async () => Response.json(rawResponse("d2")),
+        async () => ({ apiKey: "synthetic-own-key" }),
+      )(state(), new AbortController().signal)
+    expect(await invoke("https://liquid.internal")).toMatchObject({ model: "d2" })
+    await expect(invoke("https://api.liquid.ai/decisions")).rejects.toThrow(/not a Liquid AI key/)
+  })
+
+  test("setup errors name the setting to fix", async () => {
+    const fail = async (overrides: Record<string, unknown>, baseURL: string) => {
+      const invoke = createSystemOneInvoker(genericConfig(overrides), undefined, async () => ({
+        baseURL,
+      }))
+      return invoke(state(), new AbortController().signal).then(
+        () => "",
+        (error: Error) => error.message,
+      )
+    }
+    expect(await fail({ apiKeyEnv: "ACME_UNSET_KEY" }, "https://example.internal")).toContain(
+      "ACME_UNSET_KEY is not set in the OpenCode server's environment",
+    )
+    expect(await fail({}, "https://example.internal")).toContain("systemOneProvider.apiKeyEnv")
+    expect(await fail({}, "http://example.internal")).toContain("allowInsecureHTTP")
+  })
+
   test("configurable gates allow a low-risk allow with weaker support", () => {
     const raw = rawResponse("decision-1")
     raw.answers = {

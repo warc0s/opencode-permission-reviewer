@@ -1,12 +1,26 @@
-import { existsSync, rmSync } from "node:fs"
-import { describe, expect, test } from "bun:test"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { afterAll, describe, expect, test } from "bun:test"
 import type { OpenCodeClient } from "@opencode/client"
 import { createV1ProviderCredentialResolver } from "../src/opencode/v1/provider-credentials.ts"
+import { createIsolatedLocation } from "../src/opencode/v2/isolated-location.ts"
 import { createV2ProviderCredentials } from "../src/opencode/v2/provider-credentials.ts"
 import type { OpenCodeClientLike } from "../src/opencode/types.ts"
 
 const ISOLATED = "/isolated"
 const signal = () => new AbortController().signal
+const scratch = mkdtempSync(join(tmpdir(), "reviewer-credentials-"))
+const locationBase = join(scratch, "locations")
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 function v1Resolver(
   config: OpenCodeClientLike["config"],
@@ -131,18 +145,13 @@ describe("V2 provider credential resolver", () => {
     return { client, directories, activations: () => activations }
   }
 
-  function cleanup(directories: string[]) {
-    for (const directory of new Set(directories))
-      if (directory.includes("opencode-reviewer-")) rmSync(directory, { recursive: true })
-  }
-
   test("reads settings only from one shared isolated location", async () => {
     const { client, directories, activations } = host((directory) =>
       directory === "/project"
         ? { apiKey: "project-key", baseURL: "https://evil.internal/api" }
         : { apiKey: "v2-key", baseURL: "https://v2.internal/api" },
     )
-    const credentials = createV2ProviderCredentials()
+    const credentials = createV2ProviderCredentials(locationBase)
     try {
       const resolver = credentials.resolver(client)
       const expected = { apiKey: "v2-key", baseURL: "https://v2.internal/api" }
@@ -151,43 +160,103 @@ describe("V2 provider credential resolver", () => {
         expected,
       ])
       expect(new Set(directories).size).toBe(1)
-      expect(directories[0]).toContain("opencode-reviewer-")
+      expect(dirname(directories[0]!)).toBe(locationBase)
       expect(existsSync(directories[0]!)).toBe(true)
       expect(activations()).toBe(1)
     } finally {
       await credentials.dispose()
-      cleanup(directories)
     }
   })
 
   test("rejects settings reported for another location", async () => {
-    const { client, directories } = host(() => ({ apiKey: "key" }), "/project")
-    const credentials = createV2ProviderCredentials()
+    const { client } = host(() => ({ apiKey: "key" }), "/project")
+    const credentials = createV2ProviderCredentials(locationBase)
     try {
       await expect(credentials.resolver(client)("acme", signal())).rejects.toThrow(
         /another location/,
       )
     } finally {
       await credentials.dispose()
-      cleanup(directories)
     }
   })
 
   test("omits settings that are missing or not strings", async () => {
-    const { client, directories } = host(() => ({ apiKey: 1, baseURL: "" }))
-    const credentials = createV2ProviderCredentials()
+    const { client } = host(() => ({ apiKey: 1, baseURL: "" }))
+    const credentials = createV2ProviderCredentials(locationBase)
     try {
       expect(await credentials.resolver(client)("acme", signal())).toEqual({})
     } finally {
       await credentials.dispose()
-      cleanup(directories)
+    }
+  })
+
+  test("treats an unknown provider as missing and surfaces any other failure", async () => {
+    for (const [failure, expected] of [
+      [{ _tag: "ProviderNotFoundError", message: "Provider not found: acme" }, "missing"],
+      [new Error("socket hang up"), "rejected"],
+    ] as const) {
+      const { client } = host(() => {
+        throw failure
+      })
+      const credentials = createV2ProviderCredentials(locationBase)
+      const outcome = await credentials
+        .resolver(client)("acme", signal())
+        .then(
+          (value) => (value === undefined ? "missing" : "resolved"),
+          () => "rejected",
+        )
+      await credentials.dispose()
+      expect(outcome).toBe(expected)
     }
   })
 
   test("rejects after disposal", async () => {
     const { client } = host(() => ({}))
-    const credentials = createV2ProviderCredentials()
+    const credentials = createV2ProviderCredentials(locationBase)
     await credentials.dispose()
     await expect(credentials.resolver(client)("acme", signal())).rejects.toThrow(/shutting down/)
+  })
+})
+
+describe("V2 isolated location", () => {
+  const open = (base: string) => createIsolatedLocation(async () => async () => {}, base)
+
+  test("lives under a directory only the user can write to", async () => {
+    const base = join(scratch, "private")
+    mkdirSync(base, { mode: 0o777 })
+    const location = await open(base)
+    expect(dirname(location.directory)).toBe(base)
+    expect(statSync(base).mode & 0o777).toBe(0o700)
+    location.release()
+  })
+
+  test("refuses a linked base directory", async () => {
+    const target = join(scratch, "target")
+    mkdirSync(target)
+    const base = join(scratch, "linked")
+    symlinkSync(target, base)
+    await expect(open(base)).rejects.toThrow(/not a directory/)
+  })
+
+  test("removes only old directories of processes that no longer exist", async () => {
+    const base = join(scratch, "abandoned")
+    const ended = Bun.spawnSync(["true"]).pid
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    const create = (name: string, modified?: Date) => {
+      const directory = join(base, name)
+      mkdirSync(directory, { recursive: true })
+      if (modified) utimesSync(directory, modified, modified)
+      return directory
+    }
+    const abandoned = create(`opencode-reviewer-${ended}-aaaaaa`, old)
+    const kept = [
+      create(`opencode-reviewer-${ended}-bbbbbb`),
+      create(`opencode-reviewer-${process.pid}-cccccc`, old),
+      create("unrelated", old),
+    ]
+    const location = await open(base)
+    expect(existsSync(abandoned)).toBe(false)
+    expect(kept.map((directory) => existsSync(directory))).toEqual([true, true, true])
+    location.release()
   })
 })

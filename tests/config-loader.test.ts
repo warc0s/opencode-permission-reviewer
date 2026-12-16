@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -535,6 +535,34 @@ describe("config loader — trust boundary", () => {
         expect(loaded.configDegraded).toBeUndefined()
       }
     } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  test("warns when trusted System One settings cannot be honored", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      setGlobalConfigPathForTests(globalPath)
+      writeFileSync(
+        globalPath,
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "acme", baseURL: "http://gpu-box.internal:8000" },
+          systemOneScopeAlignmentThreshold: "0.9",
+        }),
+      )
+      const loaded = loadResolvedConfig(undefined, dir)
+      expect(loaded.systemOneProvider).toBeUndefined()
+      expect(loaded.configDegraded?.join()).toContain("allowInsecureHTTP")
+      expect(loaded.systemOneScopeAlignmentThreshold).toBe(0.5)
+      const warnings = warn.mock.calls.flat().join("\n")
+      expect(warnings).toContain("allowInsecureHTTP")
+      expect(warnings).toContain("systemOneScopeAlignmentThreshold must be a number")
+    } finally {
+      warn.mockRestore()
       setGlobalConfigPathForTests(isolatedGlobal)
       rmSync(dir, { recursive: true })
     }

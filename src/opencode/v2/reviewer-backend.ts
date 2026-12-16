@@ -58,6 +58,7 @@ export class V2ReviewerBackend {
   constructor(
     private readonly ctx: Context,
     private readonly config: ReviewerConfig,
+    private readonly locationBase?: string,
   ) {}
 
   owns(sessionID: string): boolean {
@@ -196,7 +197,7 @@ export class V2ReviewerBackend {
       registrations.add(registration)
       if (this.closing) await registration()
       return registration
-    })
+    }, this.locationBase)
     try {
       const signal = AbortSignal.any([this.locationAbort.signal, AbortSignal.timeout(15_000)])
       await waitForIsolationActive(client, isolated.directory, isolated.pluginID, signal)

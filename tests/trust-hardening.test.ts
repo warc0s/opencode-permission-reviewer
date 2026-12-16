@@ -433,6 +433,18 @@ describe("trust hardening — rule condition validation", () => {
       rules,
     )
     expect(lo.effectivePolicyHash).not.toBe(hi.effectivePolicyHash)
+    const hashes = [
+      {},
+      { systemOneConfidenceThreshold: 0.6 },
+      { systemOneReasoningThreshold: 0.6 },
+      { systemOneSupportingConfidenceThreshold: 0.6 },
+      { systemOneScopeAlignmentThreshold: 0.6 },
+      { systemOneIncompleteEvidenceConfidenceThreshold: 0.6 },
+    ].map(
+      (overrides) =>
+        evaluatePolicy(undefined, undefined, resolveConfig(overrides), rules).effectivePolicyHash,
+    )
+    expect(new Set(hashes).size).toBe(hashes.length)
   })
 })
 

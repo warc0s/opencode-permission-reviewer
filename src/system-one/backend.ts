@@ -20,6 +20,7 @@ import type {
 import {
   enforceParsedSystemOneReview,
   parseSystemOneReview,
+  unexpectedSystemOneModel,
   SYSTEM_ONE_QUESTIONS,
   type SystemOneState,
 } from "./review.ts"
@@ -72,6 +73,20 @@ export function resolveConfigReference(value: string | undefined): string | unde
   return trimmed
 }
 
+/** A rejecting server can echo the request's key in its error body. Keep it out
+ *  of the failure reason, which reaches the agent, the UI, and the audit. */
+function withoutKey(error: unknown, apiKey: string): unknown {
+  // Servers without authentication take a short placeholder, not a secret.
+  if (apiKey.length < 8) return error
+  let current = error
+  for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+    if (current.message.includes(apiKey))
+      current.message = current.message.replaceAll(apiKey, "[REDACTED]")
+    current = current.cause
+  }
+  return error
+}
+
 export function createSystemOneInvoker(
   config: ReviewerConfig,
   fetchImpl?: TypeSafeClient["fetch"],
@@ -89,10 +104,22 @@ export function createSystemOneInvoker(
   const buildClient = (apiKey: string, baseURL: string | undefined): TypeSafeClient => {
     // Other providers also read LIQUID_API_KEY; never send a foreign key to
     // Liquid AI. The full shape check also keeps a malformed key out of
-    // transport errors, which can echo the Authorization header.
-    if (providerID === "liquid-ai" && !/^liquid_[A-Za-z0-9]{32,}$/.test(apiKey)) {
+    // transport errors, which can echo the Authorization header. A Liquid model
+    // on the user's own server takes whatever key that server expects.
+    if (
+      providerID === "liquid-ai" &&
+      baseURL === builtinBaseURL &&
+      !/^liquid_[A-Za-z0-9]{32,}$/.test(apiKey)
+    ) {
       throw new Error(`LIQUID_API_KEY is not a Liquid AI key (expected the "liquid_" prefix)`)
     }
+    // Evidence goes only to the configured server: a redirect from a generic
+    // endpoint is an error, never a second destination.
+    const send = fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
+    const clientFetch: TypeSafeClient["fetch"] | undefined =
+      generic === undefined
+        ? fetchImpl
+        : (input, init) => send(input, { ...init, redirect: "manual" })
     return new TypeSafeClient({
       apiKey,
       ...(baseURL === undefined ? {} : { baseURL }),
@@ -100,32 +127,39 @@ export function createSystemOneInvoker(
       logLevel: "off",
       timeout: config.timeoutMs,
       retry: SYSTEM_ONE_RETRY,
-      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+      ...(clientFetch ? { fetch: clientFetch } : {}),
     })
   }
 
-  const invokeWith =
-    (client: TypeSafeClient): SystemOneInvoke =>
-    async (state, signal) => {
+  const invokeWith = (apiKey: string, baseURL: string | undefined): SystemOneInvoke => {
+    const client = buildClient(apiKey, baseURL)
+    return async (state, signal) => {
       const deadline = AbortSignal.timeout(config.timeoutMs)
       const boundedSignal = AbortSignal.any([signal, deadline])
-      const { data } = await client
-        .systemOne(
-          { model: modelID, state, questions: SYSTEM_ONE_QUESTIONS },
-          { signal: boundedSignal, timeout: config.timeoutMs },
-        )
-        .withResponse()
-      return data
+      try {
+        const { data } = await client
+          .systemOne(
+            { model: modelID, state, questions: SYSTEM_ONE_QUESTIONS },
+            { signal: boundedSignal, timeout: config.timeoutMs },
+          )
+          .withResponse()
+        return data
+      } catch (error) {
+        throw withoutKey(error, apiKey)
+      }
     }
+  }
 
   if (generic === undefined) {
     const apiKey = process.env[builtinKeyEnv!]?.trim()
     if (!apiKey) throw new Error(`Missing ${builtinKeyEnv} for System One reviewer ${config.model}`)
-    return invokeWith(buildClient(apiKey, builtinBaseURL))
+    return invokeWith(apiKey, builtinBaseURL)
   }
 
   // Generic path: explicit reviewer settings win and need no host lookup. The
-  // host's trusted provider config fills in whatever they leave out.
+  // host's trusted provider config fills in whatever they leave out, and a
+  // built-in provider's own endpoint and key cover the rest, so a model newer
+  // than the built-in routes needs nothing but its provider ID.
   return async (state, signal) => {
     const explicitKey =
       generic.apiKeyEnv === undefined ? undefined : process.env[generic.apiKeyEnv]?.trim()
@@ -133,25 +167,36 @@ export function createSystemOneInvoker(
       explicitKey && generic.baseURL !== undefined
         ? undefined
         : await resolveCredentials?.(providerID, signal)
-    const apiKey = explicitKey || resolveConfigReference(host?.apiKey)
-    if (!apiKey) {
-      throw new Error(
-        `Missing credentials for System One provider "${providerID}" (reviewer ${config.model})`,
-      )
-    }
+    const label = `System One provider "${providerID}" (reviewer ${config.model})`
     const rawBaseURL = generic.baseURL ?? resolveConfigReference(host?.baseURL)
-    if (rawBaseURL === undefined) {
+    if (rawBaseURL === undefined && builtinKeyEnv === undefined) {
       throw new Error(
-        `Missing base URL for System One provider "${providerID}" (reviewer ${config.model})`,
+        `Missing base URL for ${label}: set systemOneProvider.baseURL or the provider's base URL in the global OpenCode config`,
       )
     }
-    const baseURL = normalizeSystemOneBaseURL(rawBaseURL, generic.allowInsecureHTTP === true)
-    if (baseURL === undefined) {
+    const baseURL =
+      rawBaseURL === undefined
+        ? builtinBaseURL
+        : normalizeSystemOneBaseURL(rawBaseURL, generic.allowInsecureHTTP === true)
+    if (rawBaseURL !== undefined && baseURL === undefined) {
       throw new Error(
-        `Invalid base URL for System One provider "${providerID}" (reviewer ${config.model})`,
+        `Invalid base URL for ${label}: use an HTTPS URL without credentials or query, or set systemOneProvider.allowInsecureHTTP for plain HTTP on a trusted host`,
       )
     }
-    return invokeWith(buildClient(apiKey, baseURL))(state, signal)
+    // A built-in provider's key only ever goes to that provider's own endpoint.
+    const builtinKey =
+      builtinKeyEnv !== undefined && baseURL === builtinBaseURL
+        ? process.env[builtinKeyEnv]?.trim()
+        : undefined
+    const apiKey = explicitKey || resolveConfigReference(host?.apiKey) || builtinKey
+    if (!apiKey) {
+      const source =
+        generic.apiKeyEnv === undefined
+          ? "set systemOneProvider.apiKeyEnv or the provider's API key in the global OpenCode config"
+          : `${generic.apiKeyEnv} is not set in the OpenCode server's environment`
+      throw new Error(`Missing credentials for ${label}: ${source}`)
+    }
+    return invokeWith(apiKey, baseURL)(state, signal)
   }
 }
 
@@ -215,10 +260,14 @@ export class SystemOneReviewerBackend {
       )
       const parsed = parseSystemOneReview(response, this.config)
       if (!parsed) {
+        const unexpectedModel = unexpectedSystemOneModel(response, this.config)
         return applyEscalationDisposition(
           {
             kind: "escalate",
-            reason: "System One reviewer returned a missing, invalid, or ambiguous decision.",
+            reason:
+              unexpectedModel === undefined
+                ? "System One reviewer returned a missing, invalid, or ambiguous decision."
+                : `System One reviewer answered as model ${redactSecrets(JSON.stringify(unexpectedModel.slice(0, 120)))}, which does not match the configured ${this.config.model}.`,
             decisionSource: "failure-safe",
             reviewerModel: this.config.model,
           },

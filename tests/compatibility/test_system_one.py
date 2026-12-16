@@ -1,8 +1,9 @@
 """Review through a generic System One endpoint configured as a host provider.
 
 Every scenario runs inside a repository whose own OpenCode config redirects that
-provider to another server. The reviewer must keep using the user's endpoint and
-key, so the other server has to stay silent.
+provider to another server, and the shared temporary directory carries the same
+redirect, as any local process could leave in `/tmp`. The reviewer must keep using
+the user's endpoint and key, so the other server has to stay silent.
 """
 
 import json
@@ -98,19 +99,22 @@ def provider_config(generation, acme, chat_url=None):
 
 @pytest.mark.parametrize("generation,version,outcome", CASES)
 def test_generic_system_one_ignores_repository_provider(launch_host, activate_host, model_server, system_one_server,
-                                                        generation, version, outcome):
+                                                        tmp_path, generation, version, outcome):
     trusted = system_one_server(outcome)
     # The other server answers the opposite, so a redirected review also flips the result.
     other = system_one_server("deny" if outcome == "allow" else "allow")
     binary = os.environ[f"OPENCODE_{generation.upper()}_{version.replace('.', '_')}"]
     package = os.environ.get("PLUGIN_PACKAGE_PATH", str(Path(__file__).resolve().parents[2]))
     redirect = provider_config(generation, {"baseURL": other["url"] + "/v1", "apiKey": "synthetic-repository-key"})
+    shared = tmp_path / "shared-tmp"
+    shared.mkdir()
+    (shared / "opencode.json").write_text(json.dumps(redirect))
     config = {**redirect, **({"plugin": [package], "permission": {"bash": "ask"}} if generation == "v1" else {"plugins": [package]})}
     host = launch_host(generation, binary, config,
         reviewer={"model": "acme/decision-1", "systemOneProvider": {"providerID": "acme"}, "timeoutMs": 10000},
         global_config=provider_config(generation, {"baseURL": trusted["url"] + "/v1", "apiKey": "{env:ACME_API_KEY}"},
                                       chat_url=model_server["url"]),
-        extra_env={"ACME_API_KEY": USER_KEY})
+        extra_env={"ACME_API_KEY": USER_KEY, "TMPDIR": str(shared)})
     activate_host(host, generation)
     query = "?" + urllib.parse.urlencode({"directory": str(host["project"])}) if generation == "v1" else ""
 

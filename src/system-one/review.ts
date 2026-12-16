@@ -7,7 +7,7 @@ import type {
 } from "@typesafe-ai/sdk"
 import type { ReviewDecision, ReviewExecutionResult, ReviewerConfig } from "../types.ts"
 import { enforceDecision } from "../decision.ts"
-import { isSystemOneReviewerModel, splitModel } from "../config.ts"
+import { isSystemOneReviewerModel } from "../config.ts"
 
 export const SYSTEM_ONE_SPEC_VERSION = "system-one-1"
 
@@ -236,36 +236,41 @@ const SAFE_BASES = new Set<(typeof BASES)[number]>([
   "authorized_reversible_change",
 ])
 
+/** Whether a response names the configured model. A model reached through the
+ *  generic provider echoes its own ID, and so do the built-in Liquid and Baseten
+ *  routes; Command Code echoes `typesafe/jev`. Built-in Jev routes may answer
+ *  with a more specific version, even when their endpoint is overridden. */
+function matchesReviewerModel(echoed: string, config: ReviewerConfig): boolean {
+  // The benchmark names its Jev profiles without a provider prefix.
+  const slash = config.model.indexOf("/")
+  const providerID = config.model.slice(0, Math.max(slash, 0))
+  const modelID = config.model.slice(slash + 1)
+  const generic =
+    config.systemOneProvider?.providerID === providerID && !isSystemOneReviewerModel(config.model)
+  if (generic || providerID === "liquid-ai" || providerID === "baseten") return echoed === modelID
+  if (providerID === "commandcode") return echoed === "typesafe/jev"
+  return /^jev(?:-|$)/.test(echoed)
+}
+
+/** The model name a response reports when it is not the configured one, so a
+ *  rejected review can say so. */
+export function unexpectedSystemOneModel(
+  response: unknown,
+  config: ReviewerConfig,
+): string | undefined {
+  if (typeof response !== "object" || response === null) return
+  const { model } = response as { model?: unknown }
+  if (typeof model !== "string" || matchesReviewerModel(model, config)) return
+  return model
+}
+
 export function parseSystemOneReview(
   response: SystemOneResult<typeof SYSTEM_ONE_QUESTIONS> | unknown,
   config: ReviewerConfig,
 ): ParsedSystemOneReview | undefined {
   if (typeof response !== "object" || response === null || Array.isArray(response)) return
   const raw = response as Record<string, unknown>
-  let providerID: string
-  let modelID: string
-  try {
-    ;({ providerID, modelID } = splitModel(config.model))
-  } catch {
-    return
-  }
-  // A model reached through the generic provider echoes its own ID, and so do
-  // the built-in Liquid and Baseten routes; Command Code echoes `typesafe/jev`.
-  // Built-in Jev routes keep the Jev model-name check, because they may answer
-  // with a more specific version, even when their endpoint is overridden.
-  const generic =
-    config.systemOneProvider?.providerID === providerID && !isSystemOneReviewerModel(config.model)
-  const expectedModel =
-    generic || providerID === "liquid-ai" || providerID === "baseten"
-      ? modelID
-      : providerID === "commandcode"
-        ? "typesafe/jev"
-        : undefined
-  if (
-    typeof raw.model !== "string" ||
-    (expectedModel !== undefined ? raw.model !== expectedModel : !/^jev(?:-|$)/.test(raw.model))
-  )
-    return
+  if (typeof raw.model !== "string" || !matchesReviewerModel(raw.model, config)) return
   if (typeof raw.answers !== "object" || raw.answers === null || Array.isArray(raw.answers)) return
   const answers = raw.answers as Record<string, unknown>
   const expected = Object.keys(SYSTEM_ONE_QUESTIONS)

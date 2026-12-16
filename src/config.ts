@@ -149,6 +149,11 @@ export function systemOneProviderIssue(value: unknown, model: string): string | 
       typeof source.baseURL !== "string" ||
       normalizeSystemOneBaseURL(source.baseURL, source.allowInsecureHTTP === true) === undefined
     ) {
+      if (
+        typeof source.baseURL === "string" &&
+        normalizeSystemOneBaseURL(source.baseURL, true) !== undefined
+      )
+        return "systemOneProvider.baseURL uses plain HTTP on a non-loopback host; use HTTPS, or set systemOneProvider.allowInsecureHTTP to true on a network you trust"
       return "systemOneProvider.baseURL must be a valid HTTPS (or loopback HTTP) URL without credentials, query, or fragment"
     }
   }

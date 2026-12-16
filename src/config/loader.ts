@@ -264,6 +264,15 @@ export function loadResolvedConfig(
         `permission-reviewer: ${invalidRules} policy rule(s) in the global config are invalid and were dropped; automatic approval stays disabled until they are fixed`,
       )
     }
+    // A mistyped threshold falls back to its conservative default, which the
+    // user should hear about: the value they meant is not in effect.
+    for (const key of CONFIDENCE_FLOOR_KEYS) {
+      const value = globalLayer.raw[key]
+      if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value)))
+        console.warn(
+          `permission-reviewer: global config ${key} must be a number; using the default ${DEFAULT_CONFIG[key]}`,
+        )
+    }
     // A mistyped mode silently falls back to the less restrictive default in
     // resolveConfig, so it gets the same fail-closed treatment as a dropped
     // rule: visible degradation instead of a quiet downgrade.
@@ -378,6 +387,9 @@ export function loadResolvedConfig(
     const issue = systemOneProviderIssue(out.systemOneProvider, mergedModel)
     if (issue !== undefined) {
       degraded.push(`systemOneProvider is invalid and was ignored: ${issue}`)
+      console.warn(
+        `permission-reviewer: systemOneProvider is invalid and was ignored: ${issue}; automatic approval stays disabled until it is fixed`,
+      )
       delete out.systemOneProvider
     }
   }
@@ -396,8 +408,11 @@ export function loadResolvedConfig(
       provider,
     )
   ) {
-    degraded.push(
-      "escalationReviewer is a System One model under the generic provider and was ignored",
+    const issue =
+      "escalationReviewer is a System One model under the generic provider and was ignored"
+    degraded.push(issue)
+    console.warn(
+      `permission-reviewer: ${issue}; automatic approval stays disabled until it is fixed`,
     )
     delete out.escalationReviewer
   }

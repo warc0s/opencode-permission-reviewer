@@ -304,6 +304,7 @@ async function runDoctor(argv: string[]): Promise<number> {
               allowInsecureHTTP: config.systemOneProvider.allowInsecureHTTP === true,
             },
           }),
+      ...(config.configDegraded === undefined ? {} : { degraded: config.configDegraded }),
     },
     audit: {
       path: auditPath,
@@ -331,6 +332,8 @@ async function runDoctor(argv: string[]): Promise<number> {
       `  systemOne:  provider=${report.config.systemOneProvider.providerID} baseURL=${report.config.systemOneProvider.baseURL ? "set" : "unset"} apiKeyEnv=${report.config.systemOneProvider.apiKeyEnv ? "set" : "unset"}${report.config.systemOneProvider.allowInsecureHTTP ? " insecure-http=allowed" : ""}`,
     )
   }
+  for (const issue of report.config.degraded ?? [])
+    console.error(`  degraded:   ${issue} (automatic approval is disabled)`)
   // The mode gates declarative rules only; the reviewer still auto-allows or denies.
   const modeNote =
     report.config.enforcementMode === "observe"

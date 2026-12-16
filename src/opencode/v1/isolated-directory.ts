@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { chmod, constants, lstat, mkdir, open, rename, rm } from "node:fs/promises"
+import { constants, lstat, open, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { expandHome } from "../../audit.ts"
+import { ensurePrivateDirectory } from "../private-directory.ts"
 
 const DEFAULT_BASE = "~/.local/share/opencode/permission-reviewer-isolated"
 
@@ -49,11 +49,7 @@ export function createIsolatedDirectory(
  *  the isolated location. */
 async function setup(base: string, log: Log): Promise<string | undefined> {
   try {
-    const directory = expandHome(base)
-    await mkdir(directory, { recursive: true, mode: 0o700 })
-    if (!(await lstat(directory)).isDirectory())
-      throw new Error("reviewer isolation path is not a directory")
-    await chmod(directory, 0o700)
+    const directory = await ensurePrivateDirectory(base)
     // Publish the bootstrap before the config that references it. Atomic
     // replacements keep other backends and host processes from observing
     // empty or partial files in this shared, persistent location.

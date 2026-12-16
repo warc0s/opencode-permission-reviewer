@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -97,10 +97,10 @@ jobs:
           HOST_GENERATION: ${{ matrix.host }}
         run: |
           if [ "$HOST_GENERATION" = v1 ]; then
-            python -m pytest tests/compatibility/test_opencode_v1.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
+            python -m pytest tests/compatibility/test_opencode_v1.py tests/compatibility/test_system_one.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
             python -m pytest tests/compatibility/test_tui.py -k v1 -q
           else
-            python -m pytest tests/compatibility/test_opencode_v2.py tests/compatibility/test_v2_reviewer.py tests/compatibility/test_v2_analysis_regressions.py tests/compatibility/test_rollback.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
+            python -m pytest tests/compatibility/test_opencode_v2.py tests/compatibility/test_v2_reviewer.py tests/compatibility/test_system_one.py tests/compatibility/test_v2_analysis_regressions.py tests/compatibility/test_rollback.py tests/compatibility/test_evidence_recovery.py tests/compatibility/test_local_evidence.py -q
             python -m pytest tests/compatibility/test_tui.py -k v2 -q
           fi
 

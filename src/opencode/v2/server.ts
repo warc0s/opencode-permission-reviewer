@@ -49,7 +49,7 @@ export async function setupWithServices(
     )
   const directory = ctx.location.directory
   const config = services.loadConfig(ctx.options, directory, "unknown")
-  const systemOneReviewer = isSystemOneReviewerModel(config.model)
+  const systemOneReviewer = isSystemOneReviewerModel(config.model, config.systemOneProvider)
   const generation = randomUUID()
   const identity = randomUUID()
   const backend = services.createBackend(ctx, config)
@@ -323,7 +323,7 @@ export async function setupWithServices(
                 variant:
                   result.reviewerModel && result.reviewerModel !== config.model
                     ? (config.escalationReviewer?.variant ?? config.variant)
-                    : isSystemOneReviewerModel(config.model)
+                    : isSystemOneReviewerModel(config.model, config.systemOneProvider)
                       ? "system-one"
                       : config.variant,
                 timeoutMs: budget,

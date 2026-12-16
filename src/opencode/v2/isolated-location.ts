@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { mkdtemp, writeFile, rm } from "node:fs/promises"
-import { join } from "node:path"
-import { tmpdir } from "node:os"
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import type { OpenCodeClient } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin"
+import { ensurePrivateDirectory } from "../private-directory.ts"
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]
 type Activate = (ctx: Context) => Promise<() => Promise<void>>
+/** Beside the V1 directory, never inside it: the host would apply its config. */
+const DEFAULT_BASE = "~/.local/share/opencode/permission-reviewer-isolated-v2"
+const PREFIX = "opencode-reviewer-"
+const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000
 const KEY = "opencode-permission-reviewer.isolated-activation"
 const symbol = Symbol.for(KEY)
 const globals = globalThis as typeof globalThis & { [symbol]: Map<string, Activate> | undefined }
@@ -18,16 +24,41 @@ process.once("exit", () => {
     try {
       rmSync(directory, { recursive: true, force: true })
     } catch {
-      // Temporary files can be reclaimed by the operating system.
+      // A later host process removes what this one leaves behind.
     }
   }
 })
 
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH"
+  }
+}
+
+/** Remove directories of host processes that were killed before their exit
+ *  handler ran. Best effort: cleanup must never block a review. */
+async function removeAbandoned(base: string): Promise<void> {
+  for (const name of await readdir(base).catch(() => [])) {
+    const pid = Number(new RegExp(`^${PREFIX}(\\d+)-`).exec(name)?.[1])
+    if (!Number.isInteger(pid) || processExists(pid)) continue
+    const directory = join(base, name)
+    const modified = await stat(directory).catch(() => undefined)
+    if (modified === undefined || Date.now() - modified.mtimeMs < ABANDONED_AFTER_MS) continue
+    await rm(directory, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 /** A host-loaded bootstrap registers only this backend's isolated hooks. */
 export async function createIsolatedLocation(
   activate: Activate,
+  base: string = DEFAULT_BASE,
 ): Promise<{ directory: string; pluginID: string; release(): void }> {
-  const directory = await mkdtemp(join(tmpdir(), "opencode-reviewer-"))
+  const root = await ensurePrivateDirectory(base)
+  await removeAbandoned(root)
+  const directory = await mkdtemp(join(root, `${PREFIX}${process.pid}-`))
   const key = randomUUID()
   const pluginID = `permission-reviewer-isolation-${key}`
   activations.set(key, async (ctx) => {
@@ -76,5 +107,57 @@ export async function createIsolatedLocation(
     activations.delete(key)
     await rm(directory, { recursive: true, force: true })
     throw error
+  }
+}
+
+/** Wait until the host reports the isolation bootstrap active for its directory.
+ *
+ * The client no longer offers a dedicated activation wait, so poll the plugin
+ * inventory for this attempt's bootstrap entry: it is identified by its unique
+ * local path, the wait ends once the host reports it active, and a reported
+ * failure fails loudly. The attempt deadline still bounds the wait, and a
+ * transport error rejects like any other reviewer failure.
+ */
+export async function waitForIsolationActive(
+  client: OpenCodeClient,
+  directory: string,
+  pluginID: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const root = resolve(directory)
+  for (;;) {
+    const plugins = await client.plugin.list({ location: { directory } }, { signal })
+    const entry = plugins.data.find((plugin) => {
+      if (plugin.source.type !== "local") return false
+      if ((plugin as unknown as { id?: unknown }).id === pluginID) return true
+      const path = plugin.source.path
+      if (typeof path !== "string") return false
+      try {
+        const local = resolve(path.startsWith("file:") ? fileURLToPath(path) : path)
+        return local === root || local === join(root, "index.js")
+      } catch {
+        return false
+      }
+    })
+    if (entry !== undefined) {
+      if (entry.state.status === "active") return
+      throw new Error(`Reviewer isolation failed to activate: ${entry.state.error}`)
+    }
+    await new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason)
+        return
+      }
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(signal.reason)
+      }
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort)
+        resolve()
+      }, 100)
+      signal.addEventListener("abort", onAbort, { once: true })
+      if (signal.aborted) onAbort()
+    })
   }
 }

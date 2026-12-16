@@ -48,7 +48,7 @@ the host and configuration.
 ### Requirements
 
 - [Bun](https://bun.sh) ≥ 1.3.14 (CI runs 1.3.14 and 1.4.4)
-- [OpenCode](https://opencode.ai) V1 `>=1.18.29 <2` (**tested with 1.19.6**), or V2 `>=2.0.3 <3` (**tested with 2.4.4**)
+- [OpenCode](https://opencode.ai) V1 `>=1.18.29 <2` (**tested with 1.19.6**), or V2 `>=2.0.3 <3` (**tested with 2.5.1**)
 - `git` on `PATH` (only used for read-only Git-state enrichment; missing git
   degrades gracefully)
 - A model provider configured in OpenCode, exposing a model that follows JSON
@@ -172,7 +172,9 @@ of unknown provenance can only tighten security restrictions. The TUI reads
 effective settings and review status from the server.
 
 V2 uses the official authenticated client to manage isolated reviewer sessions
-for normal models. It reuses one reviewer location per backend, removes every
+for normal models. It reuses one reviewer location per backend, kept in a private
+directory under `~/.local/share/opencode/` so that no config planted in a shared
+directory such as `/tmp` reaches it, removes every
 MCP server there, including ones other plugins add from code, and checks that
 the location has no MCP servers before each review. Jev instead uses its direct
 typed API.
@@ -198,7 +200,9 @@ server reads that file and the TUI receives effective settings from the server.
 The model options are:
 
 - **`model`**: in `provider/model` form. Chat models must match a configured
-  OpenCode provider; supported Jev IDs use the direct System One API below.
+  OpenCode provider; supported Jev IDs use the direct System One API below, and
+  a configured `systemOneProvider` routes any model under that provider through
+  the typed System One API.
 - **`variant`**: reasoning effort the model supports (`max`, `high`, `medium`,
   `low`, `none`). Passed straight through to OpenCode. On V2, when the model
   does not offer the default `medium`, the review uses the model's own default;
@@ -269,6 +273,101 @@ the Liquid Console; its keys start with `liquid_`. Other providers, such as the
 `liquid` inference router in OpenCode's model catalog, also read
 `LIQUID_API_KEY`, so the plugin refuses to send a key that is not shaped like a
 Liquid AI key and the review follows the failure settings instead.
+
+#### Self-hosted / generic System One endpoint
+
+Any OpenCode provider that speaks the typed System One API can be used as the
+reviewer. Set `model` to `<provider>/<model>` and add `systemOneProvider` with
+the same provider ID. The plugin takes the API key and base URL from your global
+OpenCode config, so no duplicate key is needed:
+
+```jsonc
+// ~/.config/opencode/permission-reviewer.jsonc
+{
+  "model": "acme/decision-1",
+  "systemOneProvider": { "providerID": "acme" },
+}
+```
+
+Configure the provider in your global OpenCode config; a provider defined only
+in a project is not used. V2 reads `settings.apiKey` / `settings.baseURL`:
+
+```jsonc
+// ~/.config/opencode/opencode.jsonc
+{
+  "providers": {
+    "acme": {
+      "settings": {
+        "baseURL": "https://example.internal/api",
+        "apiKey": "{env:ACME_API_KEY}",
+      },
+    },
+  },
+}
+```
+
+V1 reads `options.apiKey` / `options.baseURL`:
+
+```jsonc
+// ~/.config/opencode/opencode.jsonc
+{
+  "provider": {
+    "acme": {
+      "options": {
+        "baseURL": "https://example.internal/api",
+        "apiKey": "{env:ACME_API_KEY}",
+      },
+    },
+  },
+}
+```
+
+To keep the reviewer endpoint out of the OpenCode config, or when that config
+exposes no key, set both in the reviewer config. Keys stored through `/connect`
+are one such case: V2 never exposes them, and V1 only does when the provider also
+lists `models`.
+
+```jsonc
+// ~/.config/opencode/permission-reviewer.jsonc
+{
+  "model": "acme/decision-1",
+  "systemOneProvider": {
+    "providerID": "acme",
+    "baseURL": "https://example.internal/api",
+    "apiKeyEnv": "ACME_API_KEY",
+  },
+}
+```
+
+- `baseURL` and `apiKeyEnv` win over the OpenCode provider config, which fills in
+  whichever one is missing. Set the `apiKeyEnv` variable in the environment of
+  the OpenCode server. A review with no key or no base URL follows the reviewer
+  failure setting, manual approval by default. A server without authentication
+  still needs a placeholder key.
+- The base URL must be HTTPS, or HTTP on `localhost`, `127.0.0.1`, or `[::1]`,
+  without credentials, query, or fragment; a trailing `/v1` or `/v1/systemone` is
+  accepted. Set `allowInsecureHTTP: true` only for a plain-HTTP server on a network
+  you trust: the key and the review evidence travel unencrypted. Redirects are
+  not followed. If you use `HTTP_PROXY`, add the server to `NO_PROXY`.
+- For a new model at a provider in the table above, such as
+  `baseten/<new-model>`, the provider ID is enough: its usual environment variable
+  and endpoint apply.
+- The response must echo the exact model ID you configured, so use that ID rather
+  than an alias.
+- Every model under the provider ID uses the System One API. To use a chat model
+  from the same server as `escalationReviewer`, define it under another provider
+  ID.
+
+Models differ in how confident their answers are. Tune the gates an automatic
+allow must pass in your global config, in either direction:
+`systemOneConfidenceThreshold`, `systemOneSupportingConfidenceThreshold`,
+`systemOneScopeAlignmentThreshold`, and
+`systemOneIncompleteEvidenceConfidenceThreshold`. Lower values approve more, and
+`0` turns one of the last three gates off. Critical risk and material safety
+signals never auto-approve, whatever the gates say.
+
+A repository cannot set `systemOneProvider`, redirect the endpoint through its own
+`opencode.json`, or lower those gates; it can only raise them.
 
 For **Jev with selective reasoning escalation**, add a chat model already
 configured in OpenCode:
@@ -350,37 +449,41 @@ either mode, so pick as strong a reviewer model as your budget allows.
 
 Every option is optional. Numeric/string options are clamped to safe bounds.
 
-| Option                         | Default                                                   | Bounds / type                       | Description                                                                                   |
-| ------------------------------ | --------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------- |
-| `model`                        | `openai/gpt-6-luna`                                       | `provider/model`                    | Reviewer model (override with any provider/model)                                             |
-| `variant`                      | `medium`                                                  | non-empty string                    | Reasoning variant passed to OpenCode                                                          |
-| `outputFormat`                 | `json_schema`                                             | `json_schema` / `text`              | How the reviewer returns its decision (`text` for models without structured output)           |
-| `escalationReviewer`           | unset                                                     | trusted object                      | Optional reasoning reviewer for valid but difficult Jev decisions                             |
-| `timeoutMs`                    | `120000`                                                  | `5000`–`600000`                     | Review timeout; put shared V1 settings in the global config                                   |
-| `confidenceThreshold`          | `0.7`                                                     | `0.5`–`1`                           | Minimum confidence to auto-act; below it escalates                                            |
-| `systemOneConfidenceThreshold` | `0.4`                                                     | `0.3`–`1`                           | Calibrated Jev outcome-confidence floor; below it escalates                                   |
-| `systemOneReasoningThreshold`  | `0.38`                                                    | `0`–`1`                             | Combined `allow`/`deny` probability required to send an explicit Jev escalation to reasoning  |
-| `maxContextChars`              | `32000`                                                   | `4000`–`200000`                     | Total transcript evidence budget                                                              |
-| `maxPartChars`                 | `8000`                                                    | `500`–`50000`                       | Per-message-part budget                                                                       |
-| `maxEnrichmentChars`           | `24000`                                                   | `1000`–`100000`                     | SSH / script / Git enrichment budget                                                          |
-| `maxIntentChars`               | `8000`                                                    | `1000`–`50000`                      | User-intent history budget                                                                    |
-| `transcriptMessages`           | `12`                                                      | `1`–`100`                           | Recent messages shown to the reviewer                                                         |
-| `intentMessages`               | `8`                                                       | `1`–`50`                            | Genuine user intents kept                                                                     |
-| `historyMessages`              | `200`                                                     | `20`–`500`                          | Operational messages fetched; literal user intent is recovered separately                     |
-| `retainReviewSessions`         | `false`                                                   | boolean                             | Keep reviewer child sessions (debug only; see below)                                          |
-| `audit`                        | `true`                                                    | boolean                             | Append one JSONL audit record per review                                                      |
-| `auditPath`                    | `~/.local/share/opencode/permission-reviewer-audit.jsonl` | path                                | Audit file location                                                                           |
-| `policy`                       | built-in default                                          | string                              | Full local override of the tenant policy text                                                 |
-| `debug`                        | `false`                                                   | boolean                             | Verbose logs to stderr                                                                        |
-| `enforcementMode`              | `observe`                                                 | `observe` / `enforce`               | `enforce` applies declarative policy routes; `observe` audits them only                       |
-| `escalationMode`               | `manual`                                                  | `manual` / `deny`                   | How final escalations are disposed (`manual` = human; `deny` = fail-closed reject)            |
-| `maxSessionDepth`              | `8`                                                       | `1`–`32`                            | Parent-session lineage walk depth                                                             |
-| `maxParentSessions`            | `8`                                                       | `0`–`32`                            | Max parent sessions resolved for actor context                                                |
-| `actorProfiles`                | `{}`                                                      | name → profile map                  | Trusted agent name → profile (`read-only`, `validation`, `workspace`, …)                      |
-| `riskPolicy`                   | built-in conservative matrix                              | object                              | Override `allow` cells per risk level and failure modes (`onInvalidDecision`, …)              |
-| `repositoryTrust`              | `unknown`                                                 | `trusted` / `untrusted` / `unknown` | Repository trust level used by the policy engine                                              |
-| `policyRules`                  | `[]`                                                      | array                               | Declarative rules (most-restrictive wins); project rules combine with trusted ones            |
-| `askDecisions`                 | `true`                                                    | boolean                             | Show the reviewer what the user answered in agent ask dialogs (scoped authorization evidence) |
+| Option                                           | Default                                                   | Bounds / type                       | Description                                                                                       |
+| ------------------------------------------------ | --------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `model`                                          | `openai/gpt-6-luna`                                       | `provider/model`                    | Reviewer model (override with any provider/model)                                                 |
+| `variant`                                        | `medium`                                                  | non-empty string                    | Reasoning variant passed to OpenCode                                                              |
+| `outputFormat`                                   | `json_schema`                                             | `json_schema` / `text`              | How the reviewer returns its decision (`text` for models without structured output)               |
+| `escalationReviewer`                             | unset                                                     | trusted object                      | Optional reasoning reviewer for valid but difficult Jev decisions                                 |
+| `systemOneProvider`                              | unset                                                     | trusted object                      | Generic System One endpoint: `providerID`, optional `baseURL` / `apiKeyEnv` / `allowInsecureHTTP` |
+| `timeoutMs`                                      | `120000`                                                  | `5000`–`600000`                     | Review timeout; put shared V1 settings in the global config                                       |
+| `confidenceThreshold`                            | `0.7`                                                     | `0.5`–`1`                           | Minimum confidence to auto-act; below it escalates                                                |
+| `systemOneConfidenceThreshold`                   | `0.4`                                                     | `0.3`–`1`                           | Calibrated Jev outcome-confidence floor; below it escalates                                       |
+| `systemOneReasoningThreshold`                    | `0.38`                                                    | `0`–`1`                             | Combined `allow`/`deny` probability required to send an explicit Jev escalation to reasoning      |
+| `systemOneSupportingConfidenceThreshold`         | `0.3`                                                     | `0`–`1`                             | Minimum supporting-classification confidence for an automatic allow                               |
+| `systemOneScopeAlignmentThreshold`               | `0.5`                                                     | `0`–`1`                             | Minimum intent-scope probability for an automatic allow                                           |
+| `systemOneIncompleteEvidenceConfidenceThreshold` | `0.7`                                                     | `0`–`1`                             | Outcome-confidence floor for an allow with incomplete evidence                                    |
+| `maxContextChars`                                | `32000`                                                   | `4000`–`200000`                     | Total transcript evidence budget                                                                  |
+| `maxPartChars`                                   | `8000`                                                    | `500`–`50000`                       | Per-message-part budget                                                                           |
+| `maxEnrichmentChars`                             | `24000`                                                   | `1000`–`100000`                     | SSH / script / Git enrichment budget                                                              |
+| `maxIntentChars`                                 | `8000`                                                    | `1000`–`50000`                      | User-intent history budget                                                                        |
+| `transcriptMessages`                             | `12`                                                      | `1`–`100`                           | Recent messages shown to the reviewer                                                             |
+| `intentMessages`                                 | `8`                                                       | `1`–`50`                            | Genuine user intents kept                                                                         |
+| `historyMessages`                                | `200`                                                     | `20`–`500`                          | Operational messages fetched; literal user intent is recovered separately                         |
+| `retainReviewSessions`                           | `false`                                                   | boolean                             | Keep reviewer child sessions (debug only; see below)                                              |
+| `audit`                                          | `true`                                                    | boolean                             | Append one JSONL audit record per review                                                          |
+| `auditPath`                                      | `~/.local/share/opencode/permission-reviewer-audit.jsonl` | path                                | Audit file location                                                                               |
+| `policy`                                         | built-in default                                          | string                              | Full local override of the tenant policy text                                                     |
+| `debug`                                          | `false`                                                   | boolean                             | Verbose logs to stderr                                                                            |
+| `enforcementMode`                                | `observe`                                                 | `observe` / `enforce`               | `enforce` applies declarative policy routes; `observe` audits them only                           |
+| `escalationMode`                                 | `manual`                                                  | `manual` / `deny`                   | How final escalations are disposed (`manual` = human; `deny` = fail-closed reject)                |
+| `maxSessionDepth`                                | `8`                                                       | `1`–`32`                            | Parent-session lineage walk depth                                                                 |
+| `maxParentSessions`                              | `8`                                                       | `0`–`32`                            | Max parent sessions resolved for actor context                                                    |
+| `actorProfiles`                                  | `{}`                                                      | name → profile map                  | Trusted agent name → profile (`read-only`, `validation`, `workspace`, …)                          |
+| `riskPolicy`                                     | built-in conservative matrix                              | object                              | Override `allow` cells per risk level and failure modes (`onInvalidDecision`, …)                  |
+| `repositoryTrust`                                | `unknown`                                                 | `trusted` / `untrusted` / `unknown` | Repository trust level used by the policy engine                                                  |
+| `policyRules`                                    | `[]`                                                      | array                               | Declarative rules (most-restrictive wins); project rules combine with trusted ones                |
+| `askDecisions`                                   | `true`                                                    | boolean                             | Show the reviewer what the user answered in agent ask dialogs (scoped authorization evidence)     |
 
 Config is layered: built-in defaults ← trusted global
 `~/.config/opencode/permission-reviewer.jsonc` ← untrusted project
@@ -388,14 +491,14 @@ Config is layered: built-in defaults ← trusted global
 The project layer crosses a trust boundary: it can only **tighten**
 security-sensitive fields, and its hardening survives even when a trusted layer
 set the same field. The project layer cannot choose the reviewer `model`,
-`escalationReviewer`, `variant`, `outputFormat`, or replace the `policy` text
-(these decide where code/context travels and how the
+`escalationReviewer`, `systemOneProvider`, `variant`, `outputFormat`, or replace
+the `policy` text (these decide where code/context travels and how the
 reviewer enforces and reports), cannot redirect `auditPath`, flip
 `retainReviewSessions`, `askDecisions`, or `debug`, grant `actorProfiles`, set
 `repositoryTrust: "trusted"`, downgrade a global `enforcementMode: "enforce"`,
 or relax a trusted `escalationMode: "deny"` / failure-mode deny knob /
-`confidenceThreshold` / `systemOneConfidenceThreshold` /
-`systemOneReasoningThreshold` / `riskPolicy`. Reviewer resource knobs
+`confidenceThreshold` / any `systemOne*Threshold` / `riskPolicy`. Reviewer
+resource knobs
 (`timeoutMs`, `reviewBudgetMs`, and the context budgets `maxContextChars`,
 `maxEnrichmentChars`, `transcriptMessages`, `historyMessages`,
 `maxSessionDepth`, and siblings) cannot be set by the project layer at all:
@@ -740,7 +843,7 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
 | Component             | Supported          | Notes                                                       |
 | --------------------- | ------------------ | ----------------------------------------------------------- |
 | OpenCode V1           | `>=1.18.29 <2`     | Dual object entrypoint; verified with **1.19.6**            |
-| OpenCode V2           | `>=2.0.3 <3`       | Compatibility layer; verified with **2.4.4**                |
+| OpenCode V2           | `>=2.0.3 <3`       | Compatibility layer; verified with **2.5.1**                |
 | `@opencode-ai/plugin` | `>=1.18.29 <2`     | Optional V1 peer dependency                                 |
 | Bun                   | `>=1.3.14`         | Declared in `engines.bun`; CI runs **1.3.14** and **1.4.4** |
 | TUI overlay           | OpenCode V1 and V2 | Separate host adapters, shared raw TSX presentation         |
@@ -776,17 +879,21 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
 
 ## Troubleshooting
 
-| Symptom                                       | Likely cause                                                                      | Fix                                                                                                                                                                         |
-| --------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every `ask` escalates after a long wait       | Reviewer model not found / provider not configured                                | Check the model ID in the global `permission-reviewer.jsonc`                                                                                                                |
-| Plugin does nothing                           | No `ask` rule in the host permission policy                                       | Set a V1 `"bash": "ask"` rule or a V2 shell permission with `effect: "ask"`                                                                                                 |
-| TUI overlay never appears                     | Wrong TUI config; stale process; or host without Solid/OpenTUI pipeline           | Check V1 `tui.json` or V2 global `cli.json`. The overlay is raw TSX (`dist/tui/tui.tsx`); a prebundled `dist/tui.js` does not render. Fully restart OpenCode after rebuilds |
-| Startup error: "authenticated SDK transport…" | OpenCode V1 outside `>=1.18.29 <2`, or an SDK change that hides the raw transport | Upgrade OpenCode and `@opencode-ai/plugin` into the supported range; report the version in an issue                                                                         |
-| Reviewer host connection unavailable          | Independent V2 server without a registered endpoint                               | Configure the trusted server URL and authentication, then restart                                                                                                           |
-| Reviews always time out                       | `timeoutMs` too low for the model                                                 | Raise `timeoutMs` (up to 600000)                                                                                                                                            |
-| `GIT_STATE_ANALYSIS` shows `spawn git ENOENT` | `git` not on `PATH`                                                               | Install `git`; Git enrichment degrades safely until then                                                                                                                    |
-| Want a version check                          | Host/SDK outside the supported range                                              | Run `opencode --version` and `opencode-permission-reviewer doctor`                                                                                                          |
-| Want to turn it off                           | -                                                                                 | Remove the plugin from the host config and, if installed, V1 `tui.json` or V2 global `cli.json`                                                                             |
+| Symptom                                                                                   | Likely cause                                                                                                       | Fix                                                                                                                                                                         |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every `ask` escalates after a long wait                                                   | Reviewer model not found / provider not configured                                                                 | Check the model ID in the global `permission-reviewer.jsonc`                                                                                                                |
+| Plugin does nothing                                                                       | No `ask` rule in the host permission policy                                                                        | Set a V1 `"bash": "ask"` rule or a V2 shell permission with `effect: "ask"`                                                                                                 |
+| TUI overlay never appears                                                                 | Wrong TUI config; stale process; or host without Solid/OpenTUI pipeline                                            | Check V1 `tui.json` or V2 global `cli.json`. The overlay is raw TSX (`dist/tui/tui.tsx`); a prebundled `dist/tui.js` does not render. Fully restart OpenCode after rebuilds |
+| Startup error: "authenticated SDK transport…"                                             | OpenCode V1 outside `>=1.18.29 <2`, or an SDK change that hides the raw transport                                  | Upgrade OpenCode and `@opencode-ai/plugin` into the supported range; report the version in an issue                                                                         |
+| Reviewer host connection unavailable                                                      | Independent V2 server without a registered endpoint                                                                | Configure the trusted server URL and authentication, then restart                                                                                                           |
+| Reviews always time out                                                                   | `timeoutMs` too low for the model                                                                                  | Raise `timeoutMs` (up to 600000)                                                                                                                                            |
+| Generic System One fails with "Reviewer model is unavailable" (V2) or `UnknownError` (V1) | `systemOneProvider` is missing or invalid, so the model was treated as a chat model                                | Run `opencode-permission-reviewer doctor`: a `degraded:` line names the setting to fix. Plain HTTP outside loopback needs `allowInsecureHTTP`                               |
+| Generic System One rejects "Missing credentials"                                          | The OpenCode provider config exposes no key and `apiKeyEnv` is unset or empty in the OpenCode server's environment | Set `systemOneProvider.apiKeyEnv` or provider `settings.apiKey` / `options.apiKey`, then restart OpenCode                                                                   |
+| Generic System One rejects "Missing base URL"                                             | Provider config exposes no base URL and `systemOneProvider.baseURL` is unset                                       | Set `systemOneProvider.baseURL` or provider `settings.baseURL` / `options.baseURL`                                                                                          |
+| Generic System One "answered as model ..."                                                | The server reports a different model name than the one configured                                                  | Set `model` to `<provider>/<the exact name in the message>`                                                                                                                 |
+| `GIT_STATE_ANALYSIS` shows `spawn git ENOENT`                                             | `git` not on `PATH`                                                                                                | Install `git`; Git enrichment degrades safely until then                                                                                                                    |
+| Want a version check                                                                      | Host/SDK outside the supported range                                                                               | Run `opencode --version` and `opencode-permission-reviewer doctor`                                                                                                          |
+| Want to turn it off                                                                       | -                                                                                                                  | Remove the plugin from the host config and, if installed, V1 `tui.json` or V2 global `cli.json`                                                                             |
 
 Enable `"debug": true` for verbose stderr logs while investigating. TUI load
 errors (`[tui.plugin] …`) are printed on the **TUI process console**, not in

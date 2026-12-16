@@ -3,6 +3,8 @@ import { isSystemOneReviewerModel } from "../../config.ts"
 import { SystemOneReviewerBackend } from "../../system-one/backend.ts"
 import type { ReviewEnvelope, ReviewExecutionResult, ReviewerConfig } from "../../types.ts"
 import type { RuntimeContext } from "../types.ts"
+import { createIsolatedDirectory } from "./isolated-directory.ts"
+import { createV1ProviderCredentialResolver } from "./provider-credentials.ts"
 import { V1ReviewerBackend } from "./reviewer-backend.ts"
 
 export interface V1ReviewBackend {
@@ -16,6 +18,7 @@ function escalationConfig(config: ReviewerConfig): ReviewerConfig | undefined {
   if (!escalation) return
   const base = { ...config }
   delete base.escalationReviewer
+  delete base.systemOneProvider
   return {
     ...base,
     ...escalation,
@@ -28,7 +31,7 @@ export function createV1ReviewerBackend(
   log: (message: string, details?: unknown) => void,
   recordReviewerMs: (envelope: ReviewEnvelope, ms: number) => void,
 ): V1ReviewBackend {
-  if (!isSystemOneReviewerModel(config.model)) {
+  if (!isSystemOneReviewerModel(config.model, config.systemOneProvider)) {
     return new V1ReviewerBackend(ctx, config, log, recordReviewerMs)
   }
   const secondaryConfig = escalationConfig(config)
@@ -41,6 +44,11 @@ export function createV1ReviewerBackend(
     secondaryConfig?.model,
     undefined,
     recordReviewerMs,
+    createV1ProviderCredentialResolver({
+      client: ctx.client,
+      isolatedDirectory: createIsolatedDirectory(ctx.reviewerDirectoryBase, log),
+      timeoutMs: Math.min(config.timeoutMs, 10_000),
+    }),
   )
   return {
     owns: (sessionID) => secondary?.owns(sessionID) ?? false,

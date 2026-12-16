@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -53,6 +53,28 @@ describe("doctor", () => {
       expect(report.version.package).toBeTruthy()
       expect(report.config.model).toBe("openai/gpt-6-luna")
       expect(report.config.enforcementMode).toBe("observe")
+    } finally {
+      rmSync(home, { recursive: true })
+    }
+  }, 15_000)
+
+  test("explains why an invalid System One provider is not in use", async () => {
+    const home = mkdtempSync(join(tmpdir(), "reviewer-doc-"))
+    try {
+      const directory = join(home, ".config", "opencode")
+      mkdirSync(directory, { recursive: true })
+      writeFileSync(
+        join(directory, "permission-reviewer.jsonc"),
+        JSON.stringify({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "acme", baseURL: "http://gpu-box.internal:8000" },
+        }),
+      )
+      const { exitCode, stderr } = await run(["doctor"], { HOME: home })
+      expect(exitCode).toBe(0)
+      expect(stderr).toContain("degraded:")
+      expect(stderr).toContain("allowInsecureHTTP")
+      expect(stderr).toContain("automatic approval is disabled")
     } finally {
       rmSync(home, { recursive: true })
     }

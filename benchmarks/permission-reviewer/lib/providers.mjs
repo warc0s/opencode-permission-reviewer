@@ -85,13 +85,20 @@ export function validateModel(model) {
     )
   }
   if (transport === "system-one") {
-    assert(url.protocol === "https:", "System One endpoint must use HTTPS.")
     assert(
-      /^jev(?:-|$)/.test(model.model) ||
-        model.model === "typesafe/jev" ||
-        isLiquidSystemOne(model) ||
-        isBasetenSystemOne(model),
-      `System One transport requires a Jev model ID, a Liquid d1 model at ${LIQUID_ENDPOINT}, or a Baseten decision model at ${BASETEN_ENDPOINT}.`,
+      url.protocol === "https:" ||
+        (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)),
+      "System One endpoint must use HTTPS, except for loopback local servers.",
+    )
+    // Built-in Liquid and Baseten model IDs stay bound to their own endpoints;
+    // any other model ID is a generic self-hosted profile.
+    assert(
+      !["d1", "d1-ultra"].includes(model.model) || isLiquidSystemOne(model),
+      `Liquid d1 models are accepted only at ${LIQUID_ENDPOINT}.`,
+    )
+    assert(
+      !BASETEN_MODELS.includes(model.model) || isBasetenSystemOne(model),
+      `Baseten decision models are accepted only at ${BASETEN_ENDPOINT}.`,
     )
     assert(model.format === "system_one", "System One transport requires system_one format.")
     assert(model.apiKeyEnv !== undefined, "System One transport requires apiKeyEnv.")

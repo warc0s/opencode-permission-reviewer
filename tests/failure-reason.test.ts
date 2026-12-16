@@ -123,9 +123,11 @@ test("review coordination failure audits deny with phase and cause", async () =>
 
 test("v2 reviewer session call failure keeps deny and failure-safe with cause", async () => {
   const ctx = {} as unknown as V2Context
+  const locationBase = await mkdtemp(join(tmpdir(), "reviewer-location-"))
   const backend = new V2ReviewerBackend(
     ctx,
     config({ model: "fixture/reviewer", escalationMode: "deny" }),
+    locationBase,
   )
   const attempt = new ReviewAttempt("generation_fixture", 5000)
   const envelope: ReviewEnvelope = {
@@ -166,6 +168,7 @@ test("v2 reviewer session call failure keeps deny and failure-safe with cause", 
   } finally {
     attempt.close("cancelled")
     await backend.waitForIdle()
+    await rm(locationBase, { recursive: true, force: true })
   }
 })
 

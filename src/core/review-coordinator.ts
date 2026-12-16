@@ -580,7 +580,7 @@ export class ReviewCoordinator {
       variant:
         reviewerModel && reviewerModel !== this.config.model
           ? (this.config.escalationReviewer?.variant ?? this.config.variant)
-          : isSystemOneReviewerModel(this.config.model)
+          : isSystemOneReviewerModel(this.config.model, this.config.systemOneProvider)
             ? "system-one"
             : this.config.variant,
       timeoutMs: reviewBudgetMs(this.config),

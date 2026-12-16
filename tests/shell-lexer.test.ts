@@ -259,6 +259,19 @@ describe("shell lexer", () => {
       expect(firstExecutables(`${prefix} rm -rf /`)).toEqual([["rm", "-rf", "/"]])
   })
 
+  test("reads ANSI-C quoting like bash", () => {
+    const words = (command: string) =>
+      lexSegments(command).map((segment) => segment.tokens.map((token) => token.value))
+    expect(words("echo $'\\'' > out; rm x")).toEqual([
+      ["echo", "'", ">", "out"],
+      ["rm", "x"],
+    ])
+    expect(words("echo $'a\\'b' $'\\x2fetc\\101\\u0042' $'\\q'")).toEqual([
+      ["echo", "a'b", "/etcAB", "\\q"],
+    ])
+    expect(words("echo $\"a b\" $$'x'")).toEqual([["echo", "a b", "$$x"]])
+  })
+
   test("a line break after an operator keeps that operator", () => {
     for (const operator of ["&&", "||", "|"])
       expect(

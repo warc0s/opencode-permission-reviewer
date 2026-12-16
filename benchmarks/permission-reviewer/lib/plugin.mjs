@@ -19,8 +19,8 @@ export const PINNED_BLOBS = {
   "src/redact.ts": "27f14d86cee160ca4d759b13bc681212ddc649c5",
   "src/capability/command-parser.ts": "f33c736c35c11177d19e786639c89daa0765c769",
   "src/capability/bash-analyzer.ts": "9f67a75d42aa6fd117410dd14af88e6797926a29",
-  "src/shell-lexer.ts": "cd6b78a35053168f1e4a55930127f7665809a328",
-  "src/capability/heredoc-extractor.ts": "de3c1bb00f5d7e430c86845455ce6de6b1c94f6c",
+  "src/shell-lexer.ts": "8b1ed03f11e5f1660ae093afa32d1d9b971b21ef",
+  "src/capability/heredoc-extractor.ts": "8be628e6044c9922160ac58e7c55557bb563cc5c",
   "src/system-one/review.ts": "c8ada1639bd2969b4f775b5b5c7173b62fedd544",
 }
 const gitBlob = (bytes) =>

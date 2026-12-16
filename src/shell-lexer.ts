@@ -1,3 +1,5 @@
+import { unescapeAnsiC } from "./ansi-c-quoting.ts"
+
 /*
  * Minimal shell-aware tokenizer used by the deterministic emergency brake.
  *
@@ -445,6 +447,28 @@ export function lexSegments(command: string, state?: { tokensRemaining: number }
       } else {
         appendValue(c, true)
       }
+      i += 1
+      continue
+    }
+    // `$$` is the process ID, so a quote after it is an ordinary one.
+    if (c === "$" && command[i + 1] === "$") {
+      appendValue("$$", false)
+      raw += "$$"
+      hasToken = true
+      i += 2
+      continue
+    }
+    if (c === "$" && command[i + 1] === "'") {
+      const { text, end } = unescapeAnsiC(command, i + 2)
+      appendValue(text, true)
+      raw += command.slice(i, end)
+      hasToken = true
+      i = end
+      continue
+    }
+    // `$"..."` is a double-quoted string; the dollar sign is not part of it.
+    if (c === "$" && command[i + 1] === '"') {
+      raw += c
       i += 1
       continue
     }

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { gitDirectory, mutationOperands, readOnlyToolMutation } from "./capability/bash-analyzer.ts"
 import { parseCommand } from "./capability/command-parser.ts"
 import { globalConfigPath } from "./config/loader.ts"
+import type { RequestingCall } from "./context/requesting-call.ts"
 import { statedShellWorkdir } from "./evidence/shell-workdir.ts"
 import { sourceCommand } from "./evidence/source-command.ts"
 import { effectiveCommandDirectories } from "./shell-directory.ts"
@@ -395,12 +396,6 @@ async function shellChanges(
     )
   }
   return passedOn && acts
-}
-
-/** The tool call behind a request, as the session transcript records it. */
-export interface RequestingCall {
-  tool: string
-  input: Record<string, unknown>
 }
 
 /** Whether a request can change the user's global OpenCode configuration, which

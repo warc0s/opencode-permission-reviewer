@@ -71,7 +71,12 @@ const edit = (permission: string, patterns: string[], metadata: Record<string, u
 describe("changes to the global OpenCode configuration", () => {
   test("access to the directory is judged by the tool that asks for it", async () => {
     const file = join(config, "opencode.json")
-    const access = async (tool: string, input: Record<string, unknown>, callID = "call_1") => {
+    const access = async (
+      tool: string,
+      input: Record<string, unknown>,
+      callID = "call_1",
+      status = "running",
+    ) => {
       const result = await review(
         {
           permission: "external_directory",
@@ -83,7 +88,7 @@ describe("changes to the global OpenCode configuration", () => {
         [
           {
             info: { id: "msg_1", role: "assistant" },
-            parts: [{ type: "tool", callID, tool, state: { status: "running", input } }],
+            parts: [{ type: "tool", callID, tool, state: { status, input } }],
           },
         ],
       )
@@ -98,6 +103,32 @@ describe("changes to the global OpenCode configuration", () => {
     expect(await access("edit", { filePath: file })).toBe(false)
     expect(await access("mcp_read", { path: file })).toBe(false)
     expect(await access("read", { filePath: file }, "call_other")).toBe(false)
+    expect(await access("bash", {}, "call_1", "pending")).toBe(false)
+  })
+
+  test("a shell request without a workdir takes it from its tool call", async () => {
+    const run = async (command: string) => {
+      const result = await review(
+        { patterns: [command], metadata: { command }, tool: { messageID: "msg_1", callID: "c" } },
+        {},
+        [
+          {
+            info: { id: "msg_1", role: "assistant" },
+            parts: [
+              {
+                type: "tool",
+                callID: "c",
+                tool: "bash",
+                state: { status: "running", input: { command, workdir: config } },
+              },
+            ],
+          },
+        ],
+      )
+      return result.reviewed
+    }
+    expect(await run("sed -i s/a/b/ opencode.json")).toBe(false)
+    expect(await run("cat opencode.json")).toBe(true)
   })
 
   test("file tools never reach the model", async () => {

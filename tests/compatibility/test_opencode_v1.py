@@ -99,6 +99,43 @@ def test_v1_reviewer_applies_decision(launch_host, version, model_server, outcom
 
 
 @pytest.mark.parametrize("version", V1_VERSIONS)
+def test_v1_reviews_the_script_at_the_shell_workdir(launch_host, activate_host, model_server, version):
+    """V1 asks without the workdir; the plugin takes it from the tool call."""
+    model_server["control"]["arguments"] = {"command": "sh task.sh", "workdir": "sub",
+                                            "description": "Run the synthetic fixture script"}
+    binary = os.environ["OPENCODE_V1_" + version.replace(".", "_")]
+    package = os.environ.get("PLUGIN_PACKAGE_PATH", str(Path(__file__).resolve().parents[2]))
+    host = launch_host("v1", binary, {"plugin": [package], "permission": {"bash": "ask"}},
+        reviewer={"model": "fixture/reviewer", "timeoutMs": 10000},
+        global_config={"provider": {"fixture": {"npm": "@ai-sdk/openai-compatible", "name": "Fixture",
+            "options": {"baseURL": model_server["url"], "apiKey": "synthetic-fixture"},
+            "models": {name: {"name": name, "limit": {"context": 32000, "output": 1000}}
+                       for name in ["reviewer", "driver"]}}}})
+    (host["project"] / "sub").mkdir()
+    (host["project"] / "task.sh").write_text("echo ROOT_SCRIPT_SENTINEL\n")
+    (host["project"] / "sub" / "task.sh").write_text("echo SUB_SCRIPT_SENTINEL\n")
+    activate_host(host, "v1")
+    query = "?" + urllib.parse.urlencode({"directory": str(host["project"])})
+
+    def request(path, body=None):
+        req = urllib.request.Request(host["url"] + path + query,
+            data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=40) as response:
+            return json.load(response)
+
+    session = request("/session", {"title": "Workdir"})
+    request(f"/session/{session['id']}/message", {"model": {"providerID": "fixture", "modelID": "driver"},
+        "parts": [{"type": "text", "text": "Run the fixture script with the shell once"}]})
+    reviews = [json.dumps(call["messages"]) for call in model_server["calls"] if call.get("model") == "reviewer"]
+    assert reviews
+    assert "LOCAL_SCRIPT_ANALYSIS" in reviews[0] and "SUB_SCRIPT_SENTINEL" in reviews[0], reviews[0]
+    assert "ROOT_SCRIPT_SENTINEL" not in reviews[0]
+    results = [json.dumps(part["state"]) for message in request(f"/session/{session['id']}/message")
+               for part in message["parts"] if part.get("type") == "tool"]
+    assert any("SUB_SCRIPT_SENTINEL" in result for result in results), results
+
+
+@pytest.mark.parametrize("version", V1_VERSIONS)
 def test_v1_reuses_mcp_free_reviewer_location(launch_host, activate_host, model_server, version, tmp_path):
     binary = os.environ["OPENCODE_V1_" + version.replace(".", "_")]
     package = os.environ.get("PLUGIN_PACKAGE_PATH", str(Path(__file__).resolve().parents[2]))

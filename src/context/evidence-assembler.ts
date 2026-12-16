@@ -1,9 +1,4 @@
-import type {
-  MessageWithParts,
-  PermissionRequest,
-  ReviewEnvelope,
-  ReviewerConfig,
-} from "../types.ts"
+import type { PermissionRequest, ReviewEnvelope, ReviewerConfig } from "../types.ts"
 import {
   buildIntentHistory,
   buildTranscript,
@@ -33,7 +28,8 @@ import {
   ScriptAnalysisRegistry,
 } from "../verified-ssh-script.ts"
 import { REVIEWER_PROMPT_VERSION } from "../policy.ts"
-import { changesProtectedConfig, type RequestingCall } from "../protected-config.ts"
+import { changesProtectedConfig } from "../protected-config.ts"
+import { requestingCall, withCallWorkdir } from "./requesting-call.ts"
 
 export interface EvidenceAssemblyContext {
   client: OpenCodeClientLike | ContextReader
@@ -45,21 +41,6 @@ export interface EvidenceAssemblyContext {
   scriptRegistry?: ScriptAnalysisRegistry
 }
 
-/** The tool call that raised the request, once its input is complete. */
-function requestingCall(
-  request: PermissionRequest,
-  messages: MessageWithParts[],
-): RequestingCall | undefined {
-  const source = request.tool
-  if (!source?.messageID || !source.callID) return
-  const part = messages
-    .find((message) => message.info.id === source.messageID)
-    ?.parts.find((item) => item.type === "tool" && item.callID === source.callID)
-  const input = (part?.state as { input?: unknown } | undefined)?.input
-  if (typeof part?.tool !== "string" || typeof input !== "object" || input === null) return
-  return { tool: part.tool, input: input as Record<string, unknown> }
-}
-
 /**
  * Fetch the session transcript and run every evidence provider concurrently,
  * then fold the fragments into a single {@link ReviewEnvelope}. This is the
@@ -67,7 +48,7 @@ function requestingCall(
  * which ssh audit summary reaches the audit record.
  */
 export async function assembleEvidence(
-  request: PermissionRequest,
+  asked: PermissionRequest,
   providers: EvidenceProvider[],
   ctx: EvidenceAssemblyContext,
 ): Promise<ReviewEnvelope> {
@@ -78,16 +59,19 @@ export async function assembleEvidence(
   const [response, intentResponse] = await withTimeout(
     Promise.all([
       reader.messages(
-        request.sessionID,
+        asked.sessionID,
         ctx.directory,
         Math.max(ctx.config.historyMessages, ctx.config.transcriptMessages * 2, 20),
       ),
-      reader.intentMessages?.(request.sessionID, ctx.directory, ctx.config.intentMessages),
+      reader.intentMessages?.(asked.sessionID, ctx.directory, ctx.config.intentMessages),
     ]),
     Math.min(ctx.config.timeoutMs, 15_000),
   )
   const messages = normalizeMessages(response)
   const intentMessages = intentResponse === undefined ? messages : normalizeMessages(intentResponse)
+
+  const call = requestingCall(asked, messages)
+  const request = withCallWorkdir(asked, call)
 
   // Resolve actor/lineage/intent. The resolver is resilient — it never throws,
   // degrading to "unknown" — so this cannot block a review.
@@ -142,7 +126,7 @@ export async function assembleEvidence(
     directory: ctx.directory,
     worktree: ctx.worktree,
     parsed,
-    call: requestingCall(request, messages),
+    call,
     // A failed check must not look like a harmless request.
   }).catch(() => true)
 

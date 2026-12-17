@@ -21,6 +21,10 @@
 
 const REDACT = (type: string) => `[REDACTED:${type}]`
 
+const PEM_BLOCK =
+  /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]{0,8192}?-----END (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/g
+const PEM_HEADER = /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/
+
 // Order matters: run specific token formats first, then URL userinfo, then
 // auth headers, then generic credential assignments. Each value-level rule
 // carries a `(?!\[REDACTED)` guard so a second pass is a no-op.
@@ -29,19 +33,13 @@ const RULES: ReadonlyArray<{ re: RegExp; replace: (match: string, groups: string
   // optional ` BLOCK` arm covers ASCII-armored GPG secret keys
   // (`-----BEGIN PGP PRIVATE KEY BLOCK-----`), which the simpler alternation
   // missed because of the trailing ` BLOCK`.
-  {
-    re: /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]{0,8192}?-----END (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/g,
-    replace: () => REDACT("pem"),
-  },
+  { re: PEM_BLOCK, replace: () => REDACT("pem") },
   // Truncated PEM (BEGIN with no matching END within the complete-block
   // window above): redact from the BEGIN marker to the end of the string so a
   // long private key whose END was chopped by an upstream truncation cannot
   // leak its tail. The `*` quantifier is a single greedy linear scan (no
   // alternation), so it is safe from pathological backtracking.
-  {
-    re: /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*/g,
-    replace: () => REDACT("pem"),
-  },
+  { re: /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*/g, replace: () => REDACT("pem") },
   // AWS access key ids: long-term (AKIA) and temporary/session (ASIA).
   { re: /\bA(?:KIA|SIA)[0-9A-Z]{16}\b/g, replace: () => REDACT("aws") },
   // GitHub tokens (ghu_ covers user-to-server OAuth tokens).
@@ -136,4 +134,10 @@ export function redactSecrets(input: string): string {
     })
   }
   return result
+}
+
+/** Whether redacting `input` removes everything after some point in it: a
+ *  private-key header with no end marker takes the rest of the text along. */
+export function redactionHidesTail(input: string): boolean {
+  return PEM_HEADER.test(input.replace(PEM_BLOCK, ""))
 }

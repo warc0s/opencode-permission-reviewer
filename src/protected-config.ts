@@ -6,6 +6,7 @@ import { gitDirectory, mutationOperands, readOnlyToolMutation } from "./capabili
 import { parseCommand } from "./capability/command-parser.ts"
 import { globalConfigPath } from "./config/loader.ts"
 import type { RequestingCall } from "./context/requesting-call.ts"
+import { codePayload } from "./evidence/code-payload.ts"
 import { statedShellWorkdir } from "./evidence/shell-workdir.ts"
 import { sourceCommand } from "./evidence/source-command.ts"
 import { effectiveCommandDirectories } from "./shell-directory.ts"
@@ -219,6 +220,17 @@ function inputStrings(value: unknown): string[] {
   return found
 }
 
+/** Whether code in another language than shell names the configuration
+ *  directory as the parts it joins at run time, the usual way such code builds
+ *  a path: `os.path.join(home, ".config", "opencode")`,
+ *  `os.environ["XDG_CONFIG_HOME"] + "/opencode"`. */
+function codeJoinsConfigPath(request: PermissionRequest): boolean {
+  const code = codePayload(request.metadata.toolInput)
+  if (code === undefined || code.kind === "shell") return false
+  const parts = fold(code.code).replace(/[\s'"`+,()[\]{}/\\]+/g, "/")
+  return /(?:^|\/)(?:\.config|\$?xdg_config_home)\/opencode(?![\w.-])/.test(parts)
+}
+
 /** Whether a command's text names the configuration directory. */
 function mentions(value: string, targets: ReadonlyArray<string>): boolean {
   const text = fold(value.replace(/\\\n/g, "").replace(/['"\\]/g, ""))
@@ -414,11 +426,14 @@ export async function changesProtectedConfig(
   if (READ_PERMISSIONS.has(request.permission)) return false
   const targets = await protectedPaths()
   if (request.permission === "bash")
-    return shellChanges(
-      sourceCommand(request),
-      statedShellWorkdir(request, context.directory),
-      targets,
-      context.parsed,
+    return (
+      codeJoinsConfigPath(request) ||
+      shellChanges(
+        sourceCommand(request),
+        statedShellWorkdir(request, context.directory),
+        targets,
+        context.parsed,
+      )
     )
   if (request.permission === "external_directory" && context.call !== undefined) {
     // This permission guards reads and writes alike; the call tells them apart.

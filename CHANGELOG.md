@@ -25,10 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the static analysis limits still escalate (#166, #167, thanks @amrali).
   `explain` analyzes such code as the command the review checks.
 - Automatic approval is blocked when secret redaction hides part of the pending
-  action from the reviewer: a private-key header without its end marker, key
-  markers around text that is not a key, or a header in a field name. A command
-  that only mentions a private-key header, such as a secret-scanning `grep`,
-  escalates for the same reason.
+  action from the reviewer: a private key cut off before its end marker, key
+  markers around text that is not a key, or a header in a field name.
+- A private-key header with no key after it, as in a secret-scanning `grep`, is
+  redacted alone: the reviewer now sees the rest of the command instead of
+  nothing after the header.
 
 ## [2.6.0] - 2026-12-16
 

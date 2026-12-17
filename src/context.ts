@@ -13,7 +13,7 @@ import type {
   ReviewerConfig,
   SessionLineage,
 } from "./types.ts"
-import { redactionHidesTail, redactSecrets } from "./redact.ts"
+import { hasPrivateKeyHeader, redactionHidesTail, redactSecrets } from "./redact.ts"
 
 function truncate(value: string, max: number): string {
   // Redact secrets before measuring/truncating so a credential can never slip
@@ -302,10 +302,8 @@ export function pendingPermissionSection(
   }
 }
 
-/** Whether redaction hides part of some string in `value`, keys included:
- *  the reviewer sees no more of it than what comes before a private-key
- *  header. A key is redacted only with the serialized section, so a header
- *  there hides every field after it. */
+/** Whether redaction hides part of some string in `value` from the reviewer,
+ *  or may hide the fields after a key that names a private-key header. */
 function redactionHidesAny(value: unknown): boolean {
   const pending: unknown[] = [value]
   const seen = new Set<object>()
@@ -315,7 +313,8 @@ function redactionHidesAny(value: unknown): boolean {
       if (redactionHidesTail(item)) return true
     } else if (typeof item === "object" && item !== null && !seen.has(item)) {
       seen.add(item)
-      pending.push(...Object.keys(item), ...Object.values(item))
+      if (Object.keys(item).some(hasPrivateKeyHeader)) return true
+      pending.push(...Object.values(item))
     }
   }
   return false

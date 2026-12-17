@@ -285,6 +285,43 @@ test("v2 host setup enforces the supported range and reports it", async () => {
   }
 })
 
+test("a code tool's code and language are part of the action its review approves", async () => {
+  for (const change of [undefined, "code", "language"] as const) {
+    let release!: () => void
+    const harness = await fixture({
+      delay: new Promise<void>((resolve) => {
+        release = resolve
+      }),
+    })
+    try {
+      const event = {
+        sessionID: "ses_main",
+        messageID: "msg_code",
+        id: "call_code",
+        input: { code: "print(1)", language: "python" },
+      }
+      harness.tool("execute.before", event)
+      const input: Input = {
+        ...harness.input(),
+        resources: [],
+        metadata: {},
+        source: { type: "tool", messageID: "msg_code", id: "call_code" },
+      }
+      const work = harness.evaluate(input)
+      while (harness.reviews() === 0) await Bun.sleep(1)
+      if (change === "code") event.input.code = "import shutil; shutil.rmtree('/')"
+      if (change === "language") event.input.language = "bash"
+      release()
+      await work
+      expect(input.effect).toBe(change === undefined ? "allow" : "deny")
+      if (change !== undefined) expect(input.message).toContain("changed during")
+    } finally {
+      release()
+      await harness.cleanup()
+    }
+  }
+})
+
 test("action mutations and incomplete evidence cannot reuse an approval, and connection failures stay visible", async () => {
   let release!: () => void
   const changing = await fixture({

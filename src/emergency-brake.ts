@@ -10,6 +10,8 @@ import {
   shellBasename,
 } from "./shell-lexer.ts"
 import { extractHeredocs } from "./capability/heredoc-extractor.ts"
+import { codePayload } from "./evidence/code-payload.ts"
+import { requestedCommands } from "./evidence/source-command.ts"
 import type { Redirection } from "./types.ts"
 
 /** One segment with its resolved effective commands, computed once per
@@ -487,11 +489,24 @@ function isObviousSecretExport(analyzed: AnalyzedSegment[]): boolean {
 
 export function emergencyBrakeReason(request: PermissionRequest): string | undefined {
   if (request.permission !== "bash") return
-  const command =
-    typeof request.metadata.command === "string"
-      ? request.metadata.command
-      : request.patterns.filter((pattern) => typeof pattern === "string").join("\n")
+  const commands = requestedCommands(request)
+  if (commands.length === 0)
+    return commandBrakeReason(
+      request.patterns.filter((pattern) => typeof pattern === "string").join("\n"),
+    )
+  // A command and a code payload are read apart, so neither can hide the
+  // other, as an unclosed quote in the first would if they were joined.
+  const code = codePayload(request.metadata.toolInput)?.command
+  for (const command of commands) {
+    const reason = commandBrakeReason(command)
+    // Code cannot be split into smaller steps: past the analysis limits it is
+    // escalated, as an action the static analysis did not cover, not denied.
+    if (reason === ANALYSIS_LIMIT_REASON && command === code) continue
+    if (reason !== undefined) return reason
+  }
+}
 
+function commandBrakeReason(command: string): string | undefined {
   // Resource limits come first and are their own outcome: an input the static
   // analysis cannot finish is rejected for THAT reason, before any lexing or
   // detector runs, and is never described as detected destruction. The whole

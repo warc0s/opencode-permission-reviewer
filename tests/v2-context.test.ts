@@ -40,6 +40,95 @@ test("native resources are never promoted into commands and shared source IDs do
   )
 })
 
+test("a shell-classified code action is complete when the exact input carries code", () => {
+  const input = {
+    action: "shell",
+    sessionID: "ses_code",
+    effect: "ask" as const,
+    resources: [],
+    source: { type: "tool" as const, messageID: "message_code", id: "call_code" },
+    metadata: {},
+  }
+  const scope = {
+    reviewID: "review_code",
+    generation: "generation",
+    directory: "/workspace",
+    hostVersion: "2.0.3",
+  }
+  const python = normalizeV2Permission(input, scope, { code: "print(1)", language: "python" })
+  expect(python.actionEvidenceComplete).toBe(true)
+  expect(python.request.metadata.command).toBeUndefined()
+  expect(python.request.metadata.toolInput).toEqual({ code: "print(1)", language: "python" })
+
+  const shell = normalizeV2Permission(
+    input,
+    { ...scope, reviewID: "review_shell" },
+    { code: "printf safe", language: "shell" },
+  )
+  expect(shell.actionEvidenceComplete).toBe(true)
+  expect(shell.request.metadata.command).toBe("printf safe")
+
+  const complete = (exact: Record<string, unknown>) =>
+    normalizeV2Permission(input, scope, exact).actionEvidenceComplete
+  // Every shell name counts, whatever its case or spacing.
+  for (const language of [" Bash ", "zsh", "SH", "fish", "shellscript"]) {
+    const named = normalizeV2Permission(input, scope, { code: "rm -rf /", language })
+    expect(named.actionEvidenceComplete).toBe(true)
+    expect(named.request.metadata.command).toBe("rm -rf /")
+  }
+  expect(complete({ code: "console.log(1)", language: "javascript" })).toBe(true)
+  expect(complete({ code: "print(1)", language: "Python3.12" })).toBe(true)
+  expect(complete({ code: "   ", language: "python" })).toBe(false)
+  // What runs the code is unknown.
+  expect(complete({ code: "ls", language: "powershell" })).toBe(false)
+  expect(complete({ code: "ls" })).toBe(false)
+  expect(complete({ code: "ls", language: "constructor" })).toBe(false)
+  // A command beside different code: either could be what runs.
+  expect(complete({ command: "ls", code: "print(1)", language: "python" })).toBe(false)
+  expect(complete({ command: ["rm", "-rf", "/"], code: "print(1)", language: "python" })).toBe(
+    false,
+  )
+  const decoy = normalizeV2Permission(input, scope, {
+    command: "ls",
+    code: "rm -rf /",
+    language: "bash",
+  })
+  expect(decoy.actionEvidenceComplete).toBe(false)
+  expect(decoy.request.metadata.command).toBe("ls")
+  // An empty or identical command adds nothing.
+  const blank = normalizeV2Permission(input, scope, { command: "", code: "ls", language: "bash" })
+  expect(blank.actionEvidenceComplete).toBe(true)
+  expect(blank.request.metadata.command).toBe("ls")
+  expect(complete({ command: "ls", code: "ls", language: "bash" })).toBe(true)
+  expect(complete({ command: null, code: "print(1)", language: "python" })).toBe(true)
+  // Code under the name of a command is shown as code, not as a shell command.
+  const named = normalizeV2Permission(input, scope, {
+    command: "print(1)",
+    code: "print(1)",
+    language: "python",
+  })
+  expect(named.actionEvidenceComplete).toBe(true)
+  expect(named.request.metadata.command).toBeUndefined()
+  // Code that is not text may be what runs.
+  expect(complete({ command: "ls", code: ["rm", "-rf", "/"] })).toBe(false)
+  expect(complete({ command: "ls", code: "  " })).toBe(true)
+  // The host names a command that is not the code.
+  const host = { ...input, metadata: { command: "ls" } }
+  expect(
+    normalizeV2Permission(host, scope, { code: "print(1)", language: "python" })
+      .actionEvidenceComplete,
+  ).toBe(false)
+  const replaced = normalizeV2Permission({ ...input, metadata: { command: "ls" } }, scope, {
+    code: "ls",
+    language: "bash",
+  })
+  expect(replaced.actionEvidenceComplete).toBe(true)
+  expect(normalizeV2Permission(host, scope, { code: "rm x", language: "bash" })).toMatchObject({
+    actionEvidenceComplete: false,
+    request: { metadata: { command: "ls" } },
+  })
+})
+
 test("context preserves fork provenance and marks omitted history without inventing user orders", async () => {
   const controller = new AbortController()
   const ctx = {

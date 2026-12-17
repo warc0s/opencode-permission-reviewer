@@ -127,6 +127,17 @@ test("a shell-classified code action is complete when the exact input carries co
     actionEvidenceComplete: false,
     request: { metadata: { command: "ls" } },
   })
+  // Only shell actions read code as a command.
+  const edit = normalizeV2Permission(
+    { ...input, action: "edit", metadata: { command: "x" } },
+    scope,
+    {
+      code: "rm -rf /",
+      language: "bash",
+    },
+  )
+  expect(edit.actionEvidenceComplete).toBe(true)
+  expect(edit.request.metadata.command).toBe("x")
 })
 
 test("context preserves fork provenance and marks omitted history without inventing user orders", async () => {

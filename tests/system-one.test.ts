@@ -1082,12 +1082,25 @@ describe("generic System One provider", () => {
         systemOneProvider: { providerID: "acme", modelIDs: [] },
       }).systemOneProvider,
     ).toBeUndefined()
+    for (const modelIDs of [[1], [""], "decision-1", [["decision-1"]], ["Decision-1"]])
+      expect(
+        resolveConfig({
+          model: "acme/decision-1",
+          systemOneProvider: { providerID: "acme", modelIDs },
+        }).systemOneProvider,
+      ).toBeUndefined()
     expect(
       resolveConfig({
         model: "acme/decision-1",
-        systemOneProvider: { providerID: "acme", modelIDs: [1] },
-      }).systemOneProvider,
-    ).toBeUndefined()
+        systemOneProvider: { providerID: "acme", modelIDs: ["decision-1", "decision-1"] },
+      }).systemOneProvider?.modelIDs,
+    ).toEqual(["decision-1"])
+    // The listed model may echo its dated name.
+    const listed = genericConfig({ modelIDs: ["decision-1", "decision-2"] })
+    expect(parseSystemOneReview(rawResponse("decision-1-20260101"), listed)?.decision.outcome).toBe(
+      "allow",
+    )
+    expect(parseSystemOneReview(rawResponse("decision-2"), listed)).toBeUndefined()
   })
 
   test("a built-in route keeps its own echo check when its endpoint is overridden", () => {

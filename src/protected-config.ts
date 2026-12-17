@@ -227,8 +227,13 @@ function inputStrings(value: unknown): string[] {
 function codeJoinsConfigPath(request: PermissionRequest): boolean {
   const code = codePayload(request.metadata.toolInput)
   if (code === undefined || code.kind === "shell") return false
-  const parts = fold(code.code).replace(/[\s'"`+,()[\]{}/\\]+/g, "/")
-  return /(?:^|\/)(?:\.config|\$?xdg_config_home)\/opencode(?![\w.-])/.test(parts)
+  const text = fold(code.code)
+  // Literals spliced with `+` or written side by side make one string.
+  return [text, text.replace(/['"`]\s*\+?\s*['"`]/g, "")].some((variant) =>
+    /(?:^|\/)(?:\.config|\$?xdg_config_home)\/opencode(?![\w.-])/.test(
+      variant.replace(/[\s'"`+,()[\]{}/\\]+/g, "/"),
+    ),
+  )
 }
 
 /** Whether a command's text names the configuration directory. */

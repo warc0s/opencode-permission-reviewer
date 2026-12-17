@@ -284,29 +284,28 @@ export function pendingPermissionSection(
   config: ReviewerConfig,
 ): { text: string; actionEvidenceComplete: boolean } {
   const { metadata, elided } = boundedPendingMetadata(request.metadata, config.maxPartChars)
-  const text = stableJson(
-    {
-      permission: request.permission,
-      patterns: request.patterns.map((pattern) =>
-        typeof request.metadata.command === "string" && pattern === request.metadata.command
-          ? "<same as metadata.command>"
-          : pattern,
-      ),
-      metadata,
-      tool: request.tool,
-    },
-    config.maxPartChars * 2,
-  )
+  const section = {
+    permission: request.permission,
+    patterns: request.patterns.map((pattern) =>
+      typeof request.metadata.command === "string" && pattern === request.metadata.command
+        ? "<same as metadata.command>"
+        : pattern,
+    ),
+    metadata,
+    tool: request.tool,
+  }
+  const text = stableJson(section, config.maxPartChars * 2)
   const truncated = text.includes('<truncated characters="')
   return {
     text,
-    actionEvidenceComplete:
-      !elided && !truncated && !redactionHidesAny([request.patterns, metadata]),
+    actionEvidenceComplete: !elided && !truncated && !redactionHidesAny(section),
   }
 }
 
-/** Whether redaction cuts some string in `value` short, so the reviewer sees
- *  only the part before a private-key header. */
+/** Whether redaction hides part of some string in `value`, keys included:
+ *  the reviewer sees no more of it than what comes before a private-key
+ *  header. A key is redacted only with the serialized section, so a header
+ *  there hides every field after it. */
 function redactionHidesAny(value: unknown): boolean {
   const pending: unknown[] = [value]
   const seen = new Set<object>()
@@ -316,7 +315,7 @@ function redactionHidesAny(value: unknown): boolean {
       if (redactionHidesTail(item)) return true
     } else if (typeof item === "object" && item !== null && !seen.has(item)) {
       seen.add(item)
-      pending.push(...Object.values(item))
+      pending.push(...Object.keys(item), ...Object.values(item))
     }
   }
   return false

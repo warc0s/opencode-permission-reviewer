@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { DEFAULT_CONFIG } from "../src/config.ts"
 import { buildEvidence, buildTranscript, normalizeMessages } from "../src/context.ts"
 import { buildReviewerPrompt, DEFAULT_TENANT_POLICY } from "../src/policy.ts"
-import { redactSecrets } from "../src/redact.ts"
+import { redactionHidesTail, redactSecrets } from "../src/redact.ts"
 import { request } from "./helpers.ts"
 
 // Live-secret-shaped fixtures are built by string concatenation so that no
@@ -379,5 +379,20 @@ describe("tenant policy redaction", () => {
     // The default policy mentions secrets/credentials in prose but contains no
     // literal credential assignment, so redaction must be a no-op on it.
     expect(redactSecrets(DEFAULT_TENANT_POLICY)).toBe(DEFAULT_TENANT_POLICY)
+  })
+})
+
+describe("redactionHidesTail", () => {
+  test("is true only when redaction hides more than key material", () => {
+    expect(redactionHidesTail(`${PEM_BEGIN}\n${PEM_BODY}\n${PEM_END}`)).toBe(false)
+    expect(
+      redactionHidesTail(`${PGP_BEGIN}\nVersion: GnuPG v2\n\n${PEM_BODY}\n=Ab3+\n${PGP_END}`),
+    ).toBe(false)
+    expect(redactionHidesTail(`${PGP_BEGIN}\n${PEM_BODY}`)).toBe(true)
+    // A block too long to redact whole is cut at its header.
+    expect(redactionHidesTail(`${PEM_BEGIN}\n${"A".repeat(9_000)}\n${PEM_END}`)).toBe(true)
+    expect(redactionHidesTail(`${PEM_BEGIN}\n${PEM_BODY}\n${PEM_END} ${PEM_BEGIN_RSA}`)).toBe(true)
+    expect(redactionHidesTail(`${PEM_BEGIN_RSA} ; ls ; ${PEM_END_RSA}`)).toBe(true)
+    expect(redactionHidesTail("no key here")).toBe(false)
   })
 })

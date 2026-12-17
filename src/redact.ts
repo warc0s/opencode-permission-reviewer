@@ -22,8 +22,13 @@
 const REDACT = (type: string) => `[REDACTED:${type}]`
 
 const PEM_BLOCK =
-  /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]{0,8192}?-----END (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/g
+  /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----([\s\S]{0,8192}?)-----END (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/g
 const PEM_HEADER = /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/
+// One line of a key body: base64, an armor checksum, or an encrypted-PEM or
+// armor header. A command with an argument, an operator or a call needs a
+// character outside these.
+const KEY_LINE =
+  /^(?:[A-Za-z0-9+/]*={0,2}|=[A-Za-z0-9+/]{4}|(?:Proc-Type|DEK-Info|Version|Comment): [\w .,-]*)$/
 
 // Order matters: run specific token formats first, then URL userinfo, then
 // auth headers, then generic credential assignments. Each value-level rule
@@ -136,8 +141,15 @@ export function redactSecrets(input: string): string {
   return result
 }
 
-/** Whether redacting `input` removes everything after some point in it: a
- *  private-key header with no end marker takes the rest of the text along. */
+/** Whether redacting `input` hides more than key material: a private-key
+ *  header with no end marker takes the rest of the text along, and a block
+ *  whose body is not a key takes whatever sits between its markers. */
 export function redactionHidesTail(input: string): boolean {
-  return PEM_HEADER.test(input.replace(PEM_BLOCK, ""))
+  let hidden = false
+  const rest = input.replace(PEM_BLOCK, (_block, body: string) => {
+    // Escaped line breaks are a key inside JSON or a quoted string.
+    if (!body.split(/\r?\n|\\r\\n|\\n/).every((line) => KEY_LINE.test(line.trim()))) hidden = true
+    return ""
+  })
+  return hidden || PEM_HEADER.test(rest)
 }

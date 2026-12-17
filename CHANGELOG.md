@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `systemOneProvider.modelIDs` scopes the generic System One endpoint to listed
   model IDs, so a chat model from the same provider stays usable as
-  `escalationReviewer`.
+  `escalationReviewer` (#164, #165, thanks @amrali). `doctor` shows the list.
 
 ### Fixed
 
@@ -22,10 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command that would run it (`python3 -c`, `node -e`, ...), and a path to the
   global OpenCode configuration that such code joins at run time escalates.
   Code in an unknown language, code beside a different `command`, and code past
-  the static analysis limits still escalate.
-- Automatic approval is blocked when secret redaction hides the rest of the
-  pending action: a private-key header without its end marker no longer lets
-  the reviewer judge only the text before it.
+  the static analysis limits still escalate (#166, #167, thanks @amrali).
+  `explain` analyzes such code as the command the review checks.
+- Automatic approval is blocked when secret redaction hides part of the pending
+  action from the reviewer: a private-key header without its end marker, key
+  markers around text that is not a key, or a header in a field name. A command
+  that only mentions a private-key header, such as a secret-scanning `grep`,
+  escalates for the same reason.
 
 ## [2.6.0] - 2026-12-16
 

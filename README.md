@@ -201,8 +201,8 @@ The model options are:
 
 - **`model`**: in `provider/model` form. Chat models must match a configured
   OpenCode provider; supported Jev IDs use the direct System One API below, and
-  a configured `systemOneProvider` routes any model under that provider through
-  the typed System One API.
+  a configured `systemOneProvider` routes the models under that provider, or
+  only those its `modelIDs` lists, through the typed System One API.
 - **`variant`**: reasoning effort the model supports (`max`, `high`, `medium`,
   `low`, `none`). Passed straight through to OpenCode. On V2, when the model
   does not offer the default `medium`, the review uses the model's own default;
@@ -359,9 +359,18 @@ lists `models`.
   an alias. A gateway may append the release date, as OpenRouter does
   (`<model>-20261101`).
 - Every model under the provider ID uses the System One API unless `modelIDs`
-  lists the claimed decision models. Scope it with `modelIDs` (for example
-  `"modelIDs": ["decision-1"]`) to keep a chat model from the same server usable
-  as `escalationReviewer`.
+  lists the claimed decision models. Scope it with `modelIDs` to keep a chat
+  model from the same server usable as `escalationReviewer`. The list must
+  include the ID in `model` (`decision-1` below), exactly as written; otherwise
+  the provider is ignored and automatic approval stays off until you fix it.
+
+  ```jsonc
+  {
+    "model": "acme/decision-1",
+    "systemOneProvider": { "providerID": "acme", "modelIDs": ["decision-1"] },
+    "escalationReviewer": { "model": "acme/chat-1" },
+  }
+  ```
 
 Models differ in how confident their answers are. Tune the gates an automatic
 allow must pass in your global config, in either direction:
@@ -639,12 +648,17 @@ transport **never changes the safety decision**.
    approvals. Two
    deterministic blocks also apply regardless of model confidence: a degraded
    trusted config (see above) and evidence where a material part of the action
-   itself was elided or truncated — neither can auto-approve. A single
+   itself was elided, truncated, or hidden by secret redaction — neither can
+   auto-approve. A single
    enforcement boundary then disposes every internal `escalate` according to
    `escalationMode` (`manual` → human; `deny` → reject with the original reason).
    V2 also denies requests invalidated by cancellation, review deadline, or
    loss of the host event connection. Requests that can change your global
    OpenCode configuration never reach the model: only you can approve them.
+   V2 code tools that send `{ code, language }` as a shell action get the same
+   checks as the bash tool: shell code as the command, other known languages as
+   their inline-code command (`python3 -c '…'`). Code in an unknown language
+   escalates.
 6. V1 approvals reply `once` (never `always`); V2 approvals return `allow` from
    the evaluation hook. Both continue **silently** if the host applies the
    decision: the
@@ -901,21 +915,21 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
 
 ## Troubleshooting
 
-| Symptom                                                                                   | Likely cause                                                                                                       | Fix                                                                                                                                                                         |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every `ask` escalates after a long wait                                                   | Reviewer model not found / provider not configured                                                                 | Check the model ID in the global `permission-reviewer.jsonc`                                                                                                                |
-| Plugin does nothing                                                                       | No `ask` rule in the host permission policy                                                                        | Set a V1 `"bash": "ask"` rule or a V2 shell permission with `effect: "ask"`                                                                                                 |
-| TUI overlay never appears                                                                 | Wrong TUI config; stale process; or host without Solid/OpenTUI pipeline                                            | Check V1 `tui.json` or V2 global `cli.json`. The overlay is raw TSX (`dist/tui/tui.tsx`); a prebundled `dist/tui.js` does not render. Fully restart OpenCode after rebuilds |
-| Startup error: "authenticated SDK transport…"                                             | OpenCode V1 outside `>=1.18.29 <2`, or an SDK change that hides the raw transport                                  | Upgrade OpenCode and `@opencode-ai/plugin` into the supported range; report the version in an issue                                                                         |
-| Reviewer host connection unavailable                                                      | Independent V2 server without a registered endpoint                                                                | Configure the trusted server URL and authentication, then restart                                                                                                           |
-| Reviews always time out                                                                   | `timeoutMs` too low for the model                                                                                  | Raise `timeoutMs` (up to 600000)                                                                                                                                            |
-| Generic System One fails with "Reviewer model is unavailable" (V2) or `UnknownError` (V1) | `systemOneProvider` is missing or invalid, so the model was treated as a chat model                                | Run `opencode-permission-reviewer doctor`: a `degraded:` line names the setting to fix. Plain HTTP outside loopback needs `allowInsecureHTTP`                               |
-| Generic System One rejects "Missing credentials"                                          | The OpenCode provider config exposes no key and `apiKeyEnv` is unset or empty in the OpenCode server's environment | Set `systemOneProvider.apiKeyEnv` or provider `settings.apiKey` / `options.apiKey`, then restart OpenCode                                                                   |
-| Generic System One rejects "Missing base URL"                                             | Provider config exposes no base URL and `systemOneProvider.baseURL` is unset                                       | Set `systemOneProvider.baseURL` or provider `settings.baseURL` / `options.baseURL`                                                                                          |
-| Generic System One "answered as model ..."                                                | The server reports a different model name than the one configured                                                  | Set `model` to `<provider>/<the exact name in the message>`                                                                                                                 |
-| `GIT_STATE_ANALYSIS` shows `spawn git ENOENT`                                             | `git` not on `PATH`                                                                                                | Install `git`; Git enrichment degrades safely until then                                                                                                                    |
-| Want a version check                                                                      | Host/SDK outside the supported range                                                                               | Run `opencode --version` and `opencode-permission-reviewer doctor`                                                                                                          |
-| Want to turn it off                                                                       | -                                                                                                                  | Remove the plugin from the host config and, if installed, V1 `tui.json` or V2 global `cli.json`                                                                             |
+| Symptom                                                                                   | Likely cause                                                                                                                   | Fix                                                                                                                                                                         |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every `ask` escalates after a long wait                                                   | Reviewer model not found / provider not configured                                                                             | Check the model ID in the global `permission-reviewer.jsonc`                                                                                                                |
+| Plugin does nothing                                                                       | No `ask` rule in the host permission policy                                                                                    | Set a V1 `"bash": "ask"` rule or a V2 shell permission with `effect: "ask"`                                                                                                 |
+| TUI overlay never appears                                                                 | Wrong TUI config; stale process; or host without Solid/OpenTUI pipeline                                                        | Check V1 `tui.json` or V2 global `cli.json`. The overlay is raw TSX (`dist/tui/tui.tsx`); a prebundled `dist/tui.js` does not render. Fully restart OpenCode after rebuilds |
+| Startup error: "authenticated SDK transport…"                                             | OpenCode V1 outside `>=1.18.29 <2`, or an SDK change that hides the raw transport                                              | Upgrade OpenCode and `@opencode-ai/plugin` into the supported range; report the version in an issue                                                                         |
+| Reviewer host connection unavailable                                                      | Independent V2 server without a registered endpoint                                                                            | Configure the trusted server URL and authentication, then restart                                                                                                           |
+| Reviews always time out                                                                   | `timeoutMs` too low for the model                                                                                              | Raise `timeoutMs` (up to 600000)                                                                                                                                            |
+| Generic System One fails with "Reviewer model is unavailable" (V2) or `UnknownError` (V1) | `systemOneProvider` is missing or invalid, or its `modelIDs` does not list the model, so the model was treated as a chat model | Run `opencode-permission-reviewer doctor`: a `degraded:` line names the setting to fix. Plain HTTP outside loopback needs `allowInsecureHTTP`                               |
+| Generic System One rejects "Missing credentials"                                          | The OpenCode provider config exposes no key and `apiKeyEnv` is unset or empty in the OpenCode server's environment             | Set `systemOneProvider.apiKeyEnv` or provider `settings.apiKey` / `options.apiKey`, then restart OpenCode                                                                   |
+| Generic System One rejects "Missing base URL"                                             | Provider config exposes no base URL and `systemOneProvider.baseURL` is unset                                                   | Set `systemOneProvider.baseURL` or provider `settings.baseURL` / `options.baseURL`                                                                                          |
+| Generic System One "answered as model ..."                                                | The server reports a different model name than the one configured                                                              | Set `model` to `<provider>/<the exact name in the message>`                                                                                                                 |
+| `GIT_STATE_ANALYSIS` shows `spawn git ENOENT`                                             | `git` not on `PATH`                                                                                                            | Install `git`; Git enrichment degrades safely until then                                                                                                                    |
+| Want a version check                                                                      | Host/SDK outside the supported range                                                                                           | Run `opencode --version` and `opencode-permission-reviewer doctor`                                                                                                          |
+| Want to turn it off                                                                       | -                                                                                                                              | Remove the plugin from the host config and, if installed, V1 `tui.json` or V2 global `cli.json`                                                                             |
 
 Enable `"debug": true` for verbose stderr logs while investigating. TUI load
 errors (`[tui.plugin] …`) are printed on the **TUI process console**, not in

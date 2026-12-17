@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-17
+
 ### Added
 
 - `systemOneProvider.modelIDs` scopes the generic System One endpoint to listed

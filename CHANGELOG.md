@@ -10,8 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Shell-classified actions whose exact input is a code payload
-  (`{ code, language }`) are recognized as complete action evidence instead of
-  being escalated as truncated.
+  (`{ code, language }`) are reviewed instead of always escalating as
+  truncated. Shell code, under any shell's name, is reviewed as its command;
+  code in another known language meets the same checks as the inline-code
+  command that would run it (`python3 -c`, `node -e`, ...), and a path to the
+  global OpenCode configuration that such code joins at run time escalates.
+  Code in an unknown language, code beside a different `command`, and code past
+  the static analysis limits still escalate.
+- Automatic approval is blocked when secret redaction hides the rest of the
+  pending action: a private-key header without its end marker no longer lets
+  the reviewer judge only the text before it.
 
 ## [2.6.0] - 2026-12-16
 

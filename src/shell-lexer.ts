@@ -261,7 +261,16 @@ const VALUE_OPTIONS: Record<string, Set<string>> = {
   exec: new Set(["-a"]),
 }
 
-const SHELL_BINARIES = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish"])
+export const SHELL_BINARIES: ReadonlySet<string> = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "ash",
+  "mksh",
+  "fish",
+])
 const SU_BINARIES = new Set(["su", "runuser", "super"])
 /** Wrappers with their own peeling rules in `walk`. */
 const COMMAND_WRAPPERS = new Set(["timeout", "script", "ssh", "busybox", "chroot", ...SU_BINARIES])

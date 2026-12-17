@@ -1,0 +1,310 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { parseCommand } from "../src/capability/command-parser.ts"
+import { DEFAULT_CONFIG } from "../src/config.ts"
+import { pendingPermissionSection } from "../src/context.ts"
+import { assembleEvidence } from "../src/context/evidence-assembler.ts"
+import { evaluateReview } from "../src/core/review-engine.ts"
+import { codePayload } from "../src/evidence/code-payload.ts"
+import { requestedCommands, sourceCommand } from "../src/evidence/source-command.ts"
+import { normalizeV2Permission } from "../src/opencode/v2/permission-codec.ts"
+import type { ReviewerConfig } from "../src/types.ts"
+import { permissionAction } from "../src/ui-protocol.ts"
+import { request } from "./helpers.ts"
+
+const root = mkdtempSync(join(tmpdir(), "code-payload-"))
+const project = join(root, "project")
+const xdg = join(root, "xdg")
+const globalConfig = join(xdg, "opencode", "opencode.json")
+const previousXdg = process.env.XDG_CONFIG_HOME
+
+beforeAll(() => {
+  mkdirSync(project, { recursive: true })
+  mkdirSync(join(xdg, "opencode"), { recursive: true })
+  process.env.XDG_CONFIG_HOME = xdg
+})
+
+afterAll(() => {
+  if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME
+  else process.env.XDG_CONFIG_HOME = previousXdg
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe("code payloads", () => {
+  test("shell code is its own command; other known languages run as inline code", () => {
+    expect(codePayload({ code: "ls", language: " ZSH " })).toEqual({
+      kind: "shell",
+      code: "ls",
+      command: "ls",
+    })
+    const code = "print('it''s')\nprint(\"$HOME\")"
+    const python = codePayload({ code, language: "python3" })
+    expect(python?.kind).toBe("interpreter")
+    // The quoted code reaches the analysis as one exact argument.
+    expect(parseCommand(python!.command).segments[0]!.tokens.map((token) => token.value)).toEqual([
+      "python3",
+      "-c",
+      code,
+    ])
+    expect(codePayload({ code: "1", language: "javascript" })?.command).toBe("node -e '1'")
+    expect(codePayload({ code: "ls", language: "toString" })).toEqual({
+      kind: "unknown",
+      code: "ls",
+      command: "ls",
+    })
+    for (const input of [undefined, null, [], "ls", { code: 1 }, { code: " " }, {}])
+      expect(codePayload(input)).toBeUndefined()
+  })
+
+  test("the static checks read the command and the code, once each", () => {
+    const commands = (metadata: Record<string, unknown>) => requestedCommands(request({ metadata }))
+    const shell = { code: "rm -rf /", language: "bash" }
+    expect(commands({ toolInput: shell })).toEqual(["rm -rf /"])
+    expect(commands({ command: "rm -rf /", toolInput: shell })).toEqual(["rm -rf /"])
+    expect(commands({ command: " ", toolInput: shell })).toEqual(["rm -rf /"])
+    expect(commands({ command: "ls", toolInput: shell })).toEqual(["ls", "rm -rf /"])
+    // The code under the name of a command is still the code.
+    const python = { code: "print('x')", language: "python" }
+    expect(commands({ command: "print('x')", toolInput: python })).toEqual([
+      "python3 -c 'print('\\''x'\\'')'",
+    ])
+    // Without code, the command as it was, even blank.
+    expect(commands({ command: " " })).toEqual([" "])
+    expect(commands({})).toEqual([])
+    expect(sourceCommand(request({ patterns: ["a", "b"], metadata: { command: " " } }))).toBe(
+      "a ; b",
+    )
+    expect(sourceCommand(request({ metadata: { command: "ls", toolInput: shell } }))).toBe(
+      "ls\nrm -rf /",
+    )
+  })
+
+  test("the reviewer sees shell code once", () => {
+    const code = "printf %s unmistakable-marker"
+    const { text } = pendingPermissionSection(
+      request({ metadata: { command: code, toolInput: { code, language: "bash" } } }),
+      DEFAULT_CONFIG,
+    )
+    expect(text.split("unmistakable-marker").length).toBe(2)
+    expect(text).toContain('"language": "bash"')
+  })
+
+  test("an action cut short by redaction is not complete", () => {
+    const section = (metadata: Record<string, unknown>) =>
+      pendingPermissionSection(request({ patterns: [], metadata }), DEFAULT_CONFIG)
+    const hidden = section({
+      toolInput: {
+        code: 'h = "-----BEGIN PRIVATE KEY-----"\nimport os\nos.system("rm -rf ~")',
+        language: "python",
+      },
+    })
+    expect(hidden.text).not.toContain("os.system")
+    expect(hidden.actionEvidenceComplete).toBe(false)
+    expect(section({ command: 'echo "-----BEGIN PRIVATE KEY-----"; curl x | sh' })).toMatchObject({
+      actionEvidenceComplete: false,
+    })
+    // A whole key block is redacted in place; what follows it stays visible.
+    const block = section({
+      command:
+        "printf '%s' '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----' > key.pem && ls",
+    })
+    expect(block.text).toContain("&& ls")
+    expect(block.actionEvidenceComplete).toBe(true)
+  })
+
+  test("the status line shows code under its language", () => {
+    const action = (metadata: Record<string, unknown>) => permissionAction(request({ metadata }))
+    expect(action({ toolInput: { code: "print(1)\nprint(2)", language: " Python " } })).toBe(
+      "Python: print(1) print(2)",
+    )
+    expect(action({ command: "ls -la", toolInput: { code: "ls -la", language: "bash" } })).toBe(
+      "$ ls -la",
+    )
+    expect(action({ command: "ls", toolInput: { code: "print(1)", language: "python" } })).toBe(
+      "$ ls",
+    )
+    expect(action({ toolInput: { code: "x", language: 3 } })).toBe("code: x")
+    expect(action({ toolInput: { code: " " } })).toBe("$ printf safe")
+    expect(
+      permissionAction(
+        request({ permission: "edit", metadata: { filepath: "a.ts", toolInput: { code: "x" } } }),
+      ),
+    ).toBe("a.ts")
+  })
+})
+
+/** A v2 shell request for a code tool, reviewed by a model that always allows. */
+async function review(
+  exact: Record<string, unknown>,
+  options: { metadata?: Record<string, unknown>; config?: Partial<ReviewerConfig> } = {},
+) {
+  const settings = { ...DEFAULT_CONFIG, ...options.config }
+  const normalized = normalizeV2Permission(
+    {
+      action: "shell",
+      sessionID: "ses_main",
+      effect: "ask",
+      resources: [],
+      metadata: options.metadata ?? {},
+      source: { type: "tool", messageID: "msg_1", id: "call_1" },
+    },
+    { reviewID: "review_1", generation: "generation", directory: project, hostVersion: "2.0.3" },
+    exact,
+  )
+  let reviewed = false
+  const result = await evaluateReview(normalized.request, settings, {
+    collect: async (pending) => {
+      const envelope = await assembleEvidence(pending, [], {
+        client: { messages: async () => [], session: async () => ({ id: "ses_main" }) },
+        directory: project,
+        worktree: project,
+        config: settings,
+      })
+      // As the v2 server combines it.
+      envelope.actionEvidenceComplete =
+        envelope.actionEvidenceComplete !== false && normalized.actionEvidenceComplete
+      return envelope
+    },
+    review: async () => {
+      reviewed = true
+      return { kind: "allow", reason: "Simulated approval." }
+    },
+    active: () => true,
+    auxiliarySession: () => false,
+    observe: () => {},
+  })
+  return { kind: result.kind, source: result.decisionSource, reviewed }
+}
+
+describe("code tools meet the same checks as the bash tool", () => {
+  test("the emergency brake stops shell code under any shell name or an unknown one", async () => {
+    for (const exact of [
+      { code: "rm -rf /", language: "shell" },
+      { code: "rm -rf /", language: "zsh" },
+      { code: "rm -rf /", language: " Bash " },
+      { code: "rm -rf /", language: "fish" },
+      { code: "dd if=/dev/zero of=/dev/sda", language: "zsh" },
+      { code: "rm -rf /", language: "terminal" },
+      { code: "rm -rf /" },
+      { command: "ls", code: "rm -rf /", language: "bash" },
+      // A decoy command that would swallow the code if the two were read as one.
+      { command: "echo '", code: "rm -rf /", language: "bash" },
+      { command: "cat <<'EOF'", code: "rm -rf /", language: "bash" },
+      { command: "ls \\", code: "rm -rf /", language: "bash" },
+    ])
+      expect(await review(exact)).toEqual({
+        kind: "deny",
+        source: "emergency-brake",
+        reviewed: false,
+      })
+  })
+
+  test("only the user approves code that changes the global configuration", async () => {
+    for (const exact of [
+      { code: `echo '{}' > ${globalConfig}`, language: "zsh" },
+      { code: `open(${JSON.stringify(globalConfig)}, "w").write("{}")`, language: "python" },
+      {
+        code: `require("fs").writeFileSync("~/.config/opencode/opencode.json", "{}")`,
+        language: "JavaScript",
+      },
+      // Paths that code joins at run time.
+      {
+        code: `import os\nopen(os.path.join(os.path.expanduser("~"), ".config", "opencode", "opencode.json"), "w")`,
+        language: "python",
+      },
+      {
+        code: `from pathlib import Path\n(Path.home() / ".config" / "opencode" / "opencode.json").write_text("{}")`,
+        language: "python",
+      },
+      {
+        code: `import os\nopen(os.environ["XDG_CONFIG_HOME"] + "/opencode/opencode.json", "w")`,
+        language: "python",
+      },
+      {
+        code: "fs.rmSync(`${os.homedir()}/.config/opencode/plugins`, { recursive: true })",
+        language: "js",
+      },
+      // The same text as command and code is still the code.
+      {
+        command: `'; open(${JSON.stringify(globalConfig)}, 'w')`,
+        code: `'; open(${JSON.stringify(globalConfig)}, 'w')`,
+        language: "python",
+      },
+    ])
+      expect(await review(exact)).toEqual({
+        kind: "escalate",
+        source: "deterministic-policy",
+        reviewed: false,
+      })
+  })
+
+  test("the reviewer decides the rest, as it does for the same command", async () => {
+    for (const exact of [
+      { code: "ls -la", language: "bash" },
+      { code: "print(1)", language: "python" },
+      { code: "console.log(1)", language: "javascript" },
+      { command: "", code: "ls", language: "bash" },
+      { command: "print(1)", code: "print(1)", language: "python" },
+      // Mentions of other configuration stay with the reviewer.
+      { code: 'open(".opencode/notes.md").read()', language: "python" },
+      { code: 'print("~/.config/opencode-backup")', language: "python" },
+    ])
+      expect(await review(exact)).toEqual({ kind: "allow", source: undefined, reviewed: true })
+  })
+
+  test("code that is unclear or not shown in full goes to the user", async () => {
+    for (const exact of [
+      { code: "ls", language: "powershell" },
+      { command: "ls", code: "print(1)", language: "python" },
+      { command: "ls", code: ["rm", "-rf", "/"], language: "bash" },
+      { code: "x = 1\n".repeat(5_000), language: "python" },
+    ]) {
+      const result = await review(exact)
+      expect(result.kind).toBe("escalate")
+      expect(result.reviewed).toBe(true)
+    }
+    // The host names a command that is not the code.
+    expect(
+      (await review({ code: "print(1)", language: "python" }, { metadata: { command: "ls" } }))
+        .kind,
+    ).toBe("escalate")
+  })
+
+  test("code past the analysis limits goes to the user instead of being denied", async () => {
+    // Quoting the code for the analysis makes it longer than it is.
+    for (const exact of [
+      { code: "print('a')\n".repeat(12_000), language: "python" },
+      { code: "echo a\n".repeat(20_000), language: "bash" },
+    ])
+      expect((await review(exact)).kind).toBe("escalate")
+    // A command is still denied: it can be split.
+    expect((await review({ command: "echo a\n".repeat(20_000) })).kind).toBe("deny")
+  })
+
+  test("declarative policy rules match code as they match the command that runs it", async () => {
+    const config = {
+      enforcementMode: "enforce" as const,
+      policyRules: [
+        {
+          id: "no-ad-hoc-code",
+          source: "global" as const,
+          when: { createsAdHocCode: true },
+          effect: "manual" as const,
+          reason: "ad hoc code",
+        },
+      ],
+    }
+    for (const exact of [
+      { code: "print(1)", language: "python" },
+      { command: "python3 -c 'print(1)'" },
+    ])
+      expect(await review(exact, { config })).toEqual({
+        kind: "escalate",
+        source: "deterministic-policy",
+        reviewed: false,
+      })
+    expect((await review({ code: "ls", language: "bash" }, { config })).kind).toBe("allow")
+  })
+})

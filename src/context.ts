@@ -13,7 +13,7 @@ import type {
   ReviewerConfig,
   SessionLineage,
 } from "./types.ts"
-import { redactSecrets } from "./redact.ts"
+import { redactionHidesTail, redactSecrets } from "./redact.ts"
 
 function truncate(value: string, max: number): string {
   // Redact secrets before measuring/truncating so a credential can never slip
@@ -260,14 +260,12 @@ function boundedPendingMetadata(
   }
   const compact = { ...metadata }
   const input = metadata.toolInput
-  if (
-    typeof input === "object" &&
-    input !== null &&
-    !Array.isArray(input) &&
-    (input as Record<string, unknown>).command === command
-  ) {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    // The command reaches the reviewer once, as metadata.command; a code tool
+    // carries the same text as its `code`.
     const rest = { ...(input as Record<string, unknown>) }
-    delete rest.command
+    if (rest.command === command) delete rest.command
+    if (rest.code === command) delete rest.code
     compact.toolInput = rest
   }
   return {
@@ -300,7 +298,28 @@ export function pendingPermissionSection(
     config.maxPartChars * 2,
   )
   const truncated = text.includes('<truncated characters="')
-  return { text, actionEvidenceComplete: !elided && !truncated }
+  return {
+    text,
+    actionEvidenceComplete:
+      !elided && !truncated && !redactionHidesAny([request.patterns, metadata]),
+  }
+}
+
+/** Whether redaction cuts some string in `value` short, so the reviewer sees
+ *  only the part before a private-key header. */
+function redactionHidesAny(value: unknown): boolean {
+  const pending: unknown[] = [value]
+  const seen = new Set<object>()
+  while (pending.length > 0) {
+    const item = pending.pop()
+    if (typeof item === "string") {
+      if (redactionHidesTail(item)) return true
+    } else if (typeof item === "object" && item !== null && !seen.has(item)) {
+      seen.add(item)
+      pending.push(...Object.values(item))
+    }
+  }
+  return false
 }
 
 export function buildEvidence(envelope: ReviewEnvelope, config: ReviewerConfig): string {

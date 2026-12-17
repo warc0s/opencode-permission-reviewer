@@ -9,17 +9,17 @@ import { assert, sha256 } from "./util.mjs"
 // Git blob hashes of the security-critical files actually inspected for this kit.
 export const PINNED_BLOBS = {
   "src/policy.ts": "72dc68cc8de6f536b196e3ffbe840f8b2236cd01",
-  "src/context.ts": "180a5ea2d8c3856b758a98f72288f8d389756eb2",
+  "src/context.ts": "c481864401965b416b370646fdcc9667267bad0c",
   "src/config.ts": "625c3f17038932d198aa8931dcefd2d2bf6ec2f2",
   "src/decision.ts": "ad3443f3bf2ca1b34b3b23e8115c79148e19238b",
   "src/policy/policy-engine.ts": "067e40c6582fb057fdce0b19aff5c9bf9ad2006c",
   "src/escalation.ts": "947f5ed665600927e21be343995cdc4993a45f5a",
   "src/core/review-engine.ts": "03eb4594742cc95ca7ca08d4c08399e7125fc2dd",
-  "src/emergency-brake.ts": "a95cff3ae99ce49941644e2e679ade0e5a955f9b",
-  "src/redact.ts": "27f14d86cee160ca4d759b13bc681212ddc649c5",
+  "src/emergency-brake.ts": "18f53e97d4f9a21c8dc4cf8160fe1f59f7e84c0a",
+  "src/redact.ts": "437bd51c3a3715d8653f678b003b53938a0c665d",
   "src/capability/command-parser.ts": "1360cc8c964ecaae506edcf2d41684b2ca48ee08",
   "src/capability/bash-analyzer.ts": "0556aab72d58add31939a6eebae0f6e505e0f1f5",
-  "src/shell-lexer.ts": "31face9653bef008f3e87a7bfe69dcb407514d19",
+  "src/shell-lexer.ts": "d7425c09c4ce80529ab87c9f572ba9da20ff861a",
   "src/capability/heredoc-extractor.ts": "8be628e6044c9922160ac58e7c55557bb563cc5c",
   "src/system-one/review.ts": "c8ada1639bd2969b4f775b5b5c7173b62fedd544",
 }

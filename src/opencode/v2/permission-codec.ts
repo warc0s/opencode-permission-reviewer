@@ -1,5 +1,6 @@
 import type { PermissionEvaluation } from "@opencode/plugin/promise/permission"
 import type { NormalizedReviewRequest } from "../../core/contracts.ts"
+import { codePayload } from "../../evidence/code-payload.ts"
 
 type PermissionInput = Pick<
   PermissionEvaluation,
@@ -25,26 +26,35 @@ export function normalizeV2Permission(
     metadata.toolInput = exactInput
     if (permission === "bash" && typeof exactInput.command === "string")
       metadata.command = exactInput.command
-    else if (
-      permission === "bash" &&
-      typeof exactInput.code === "string" &&
-      exactInput.code.trim().length > 0 &&
-      typeof exactInput.language === "string" &&
-      ["shell", "bash", "sh"].includes(exactInput.language)
-    )
-      metadata.command = exactInput.code
+  }
+  // A code-execution tool the host classifies as shell runs `{ code, language }`.
+  const code = permission === "bash" ? codePayload(exactInput) : undefined
+  const stated =
+    typeof metadata.command === "string" && metadata.command.trim() ? metadata.command : undefined
+  // Code that is not text, or a command beside different code, leaves unclear
+  // what runs.
+  const opaqueCode = exactInput?.code != null && typeof exactInput.code !== "string"
+  const otherCommand =
+    code !== undefined &&
+    ((exactInput?.command != null && typeof exactInput.command !== "string") ||
+      (stated !== undefined && stated !== code.code))
+  const unclear = permission === "bash" && (opaqueCode || otherCommand)
+  if (code !== undefined && !unclear) {
+    // Shell code is the command; other code is shown as itself, in toolInput.
+    if (code.kind === "shell") metadata.command = code.code
+    else delete metadata.command
   }
   // A permission resource is a matching constraint, never the command itself.
-  // A tool the host classifies as shell may supply its action as code instead
-  // of a command; the exact input is the complete action in that case.
-  const codeAction =
-    permission === "bash" &&
-    typeof exactInput?.code === "string" &&
-    exactInput.code.trim().length > 0
+  // Code in another known language is complete as the exact input shows it;
+  // the static checks read it as the inline-code command that would run it.
   const actionEvidenceComplete =
-    permission === "bash"
-      ? (typeof metadata.command === "string" && metadata.command.trim().length > 0) || codeAction
-      : exactInput !== undefined
+    permission !== "bash"
+      ? exactInput !== undefined
+      : unclear
+        ? false
+        : code === undefined
+          ? stated !== undefined
+          : code.kind !== "unknown"
   return {
     ...scope,
     host: "v2",

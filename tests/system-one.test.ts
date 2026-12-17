@@ -768,10 +768,10 @@ describe("generic System One provider", () => {
     expect(normalizeSystemOneBaseURL("http://127.0.0.1/api")).toBe("http://127.0.0.1/api")
     expect(normalizeSystemOneBaseURL("http://[::1]/api")).toBe("http://[::1]/api")
     expect(normalizeSystemOneBaseURL("http://example.internal/api")).toBeUndefined()
-    expect(normalizeSystemOneBaseURL("http://rel.local:8000/api", true)).toBe(
-      "http://rel.local:8000/api",
+    expect(normalizeSystemOneBaseURL("http://internal.example:8000/api", true)).toBe(
+      "http://internal.example:8000/api",
     )
-    expect(normalizeSystemOneBaseURL("http://rel.local:8000/api")).toBeUndefined()
+    expect(normalizeSystemOneBaseURL("http://internal.example:8000/api")).toBeUndefined()
     expect(normalizeSystemOneBaseURL("https://user:pass@example.internal/api")).toBeUndefined()
     expect(normalizeSystemOneBaseURL("https://example.internal/api?x=1")).toBeUndefined()
     expect(normalizeSystemOneBaseURL("https://example.internal/api#frag")).toBeUndefined()
@@ -792,12 +792,12 @@ describe("generic System One provider", () => {
 
   test("accepts an explicit insecure-HTTP opt-in for a LAN endpoint", () => {
     const config = genericConfig({
-      baseURL: "http://rel.local:8000/v1",
+      baseURL: "http://internal.example:8000/v1",
       allowInsecureHTTP: true,
     })
     expect(config.systemOneProvider).toEqual({
       providerID: "acme",
-      baseURL: "http://rel.local:8000",
+      baseURL: "http://internal.example:8000",
       allowInsecureHTTP: true,
     })
     expect(
@@ -817,10 +817,10 @@ describe("generic System One provider", () => {
         calls.push({ url: String(url) })
         return Response.json(rawResponse("decision-1"))
       },
-      async () => ({ apiKey: "synthetic-acme-key", baseURL: "http://rel.local:8000/v1" }),
+      async () => ({ apiKey: "synthetic-acme-key", baseURL: "http://internal.example:8000/v1" }),
     )
     await invoke(state(), new AbortController().signal)
-    expect(calls[0]?.url).toBe("http://rel.local:8000/v1/systemone")
+    expect(calls[0]?.url).toBe("http://internal.example:8000/v1/systemone")
   })
 
   test("rejects invalid generic provider configs", () => {
@@ -1054,6 +1054,40 @@ describe("generic System One provider", () => {
     expect(parseSystemOneReview(rawResponse("decision-1"), config)?.decision.outcome).toBe("allow")
     expect(parseSystemOneReview(rawResponse("decision-2"), config)).toBeUndefined()
     expect(parseSystemOneReview(rawResponse("jev-1.13"), config)).toBeUndefined()
+  })
+
+  test("scopes the generic provider to listed model IDs", () => {
+    const provider = { providerID: "acme", modelIDs: ["decision-1"] }
+    expect(isSystemOneReviewerModel("acme/decision-1", provider)).toBe(true)
+    expect(isSystemOneReviewerModel("acme/chat-1", provider)).toBe(false)
+    expect(isSystemOneReviewerModel("acme/decision-1", { providerID: "acme" })).toBe(true)
+
+    const config = resolveConfig({
+      model: "acme/decision-1",
+      systemOneProvider: provider,
+      escalationReviewer: { model: "acme/chat-1", variant: "low", timeoutMs: 120000 },
+    })
+    expect(config.systemOneProvider).toEqual({ providerID: "acme", modelIDs: ["decision-1"] })
+    expect(config.escalationReviewer?.model).toBe("acme/chat-1")
+
+    expect(
+      resolveConfig({
+        model: "acme/decision-1",
+        systemOneProvider: { providerID: "acme", modelIDs: ["decision-2"] },
+      }).systemOneProvider,
+    ).toBeUndefined()
+    expect(
+      resolveConfig({
+        model: "acme/decision-1",
+        systemOneProvider: { providerID: "acme", modelIDs: [] },
+      }).systemOneProvider,
+    ).toBeUndefined()
+    expect(
+      resolveConfig({
+        model: "acme/decision-1",
+        systemOneProvider: { providerID: "acme", modelIDs: [1] },
+      }).systemOneProvider,
+    ).toBeUndefined()
   })
 
   test("a built-in route keeps its own echo check when its endpoint is overridden", () => {

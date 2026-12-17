@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-17
+
+### Added
+
+- `systemOneProvider.modelIDs` scopes the generic System One endpoint to listed
+  model IDs, so a chat model from the same provider stays usable as
+  `escalationReviewer` (#164, #165, thanks @amrali). `doctor` shows the list.
+
+### Fixed
+
+- Shell-classified actions whose exact input is a code payload
+  (`{ code, language }`) are reviewed instead of always escalating as
+  truncated. Shell code, under any shell's name, is reviewed as its command;
+  code in another known language meets the same checks as the inline-code
+  command that would run it (`python3 -c`, `node -e`, ...), and a path to the
+  global OpenCode configuration that such code joins at run time escalates.
+  Code in an unknown language, code beside a different `command`, and code past
+  the static analysis limits still escalate (#166, #167, thanks @amrali).
+  `explain` analyzes such code as the command the review checks.
+- Automatic approval is blocked when secret redaction hides part of the pending
+  action from the reviewer: a private key cut off before its end marker, key
+  markers around text that is not a key, or a header in a field name.
+- A private-key header with no key after it, as in a secret-scanning `grep`, is
+  redacted alone: the reviewer now sees the rest of the command instead of
+  nothing after the header.
+
 ## [2.6.0] - 2026-12-16
 
 ### Added

@@ -38,6 +38,7 @@ import { renderVerifiedSshScriptCommand, VERIFIED_SCRIPT_LIMIT } from "../verifi
 import { changesProtectedConfig, PROTECTED_CONFIG_REASON } from "../protected-config.ts"
 import { redactSecrets } from "../redact.ts"
 import { statedShellWorkdir } from "../evidence/shell-workdir.ts"
+import { requestedCommands } from "../evidence/source-command.ts"
 
 // Guarded so importing the module (e.g. via the "./cli" export or in tests)
 // never triggers the CLI or kills the importing process; only a direct
@@ -204,9 +205,13 @@ Reads a permission request JSON, runs the capability analyzer and policy engine
     : loadResolvedConfig(undefined, directory)
   const worktree = directory
   const nativeResources = normalized.nativeAction !== undefined
+  const pending = { ...request, metadata: request.metadata ?? {} } as PermissionRequest
+  // The commands the review analyzes: a code tool's code reads as its shell
+  // command or as the interpreter's inline-code command.
+  const requested = requestedCommands(pending)
   const command =
-    typeof request.metadata?.command === "string"
-      ? request.metadata.command
+    requested.length > 0
+      ? requested.join("\n")
       : nativeResources
         ? ""
         : (request.patterns ?? []).filter((p) => typeof p === "string").join("\n")
@@ -224,7 +229,6 @@ Reads a permission request JSON, runs the capability analyzer and policy engine
         }
       : {}),
   }
-  const pending = { ...request, metadata: request.metadata ?? {} } as PermissionRequest
   const parsedCmd =
     request.permission === "bash" && command.trim() ? parseCommand(command) : undefined
   if (await changesProtectedConfig(pending, { directory, worktree, parsed: parsedCmd }))
@@ -310,6 +314,9 @@ async function runDoctor(argv: string[]): Promise<number> {
         : {
             systemOneProvider: {
               providerID: config.systemOneProvider.providerID,
+              ...(config.systemOneProvider.modelIDs === undefined
+                ? {}
+                : { modelIDs: config.systemOneProvider.modelIDs }),
               baseURL: config.systemOneProvider.baseURL !== undefined,
               apiKeyEnv: config.systemOneProvider.apiKeyEnv !== undefined,
               allowInsecureHTTP: config.systemOneProvider.allowInsecureHTTP === true,
@@ -340,7 +347,7 @@ async function runDoctor(argv: string[]): Promise<number> {
   console.error(`  model:      ${report.config.model}`)
   if (report.config.systemOneProvider !== undefined) {
     console.error(
-      `  systemOne:  provider=${report.config.systemOneProvider.providerID} baseURL=${report.config.systemOneProvider.baseURL ? "set" : "unset"} apiKeyEnv=${report.config.systemOneProvider.apiKeyEnv ? "set" : "unset"}${report.config.systemOneProvider.allowInsecureHTTP ? " insecure-http=allowed" : ""}`,
+      `  systemOne:  provider=${report.config.systemOneProvider.providerID}${report.config.systemOneProvider.modelIDs === undefined ? "" : ` models=${report.config.systemOneProvider.modelIDs.join(",")}`} baseURL=${report.config.systemOneProvider.baseURL ? "set" : "unset"} apiKeyEnv=${report.config.systemOneProvider.apiKeyEnv ? "set" : "unset"}${report.config.systemOneProvider.allowInsecureHTTP ? " insecure-http=allowed" : ""}`,
     )
   }
   for (const issue of report.config.degraded ?? [])

@@ -132,6 +132,9 @@ export interface EscalationReviewerConfig {
 export interface SystemOneProviderConfig {
   /** OpenCode provider ID; must match the `model` provider prefix. */
   providerID: string
+  /** Optional model IDs under `providerID` routed to System One. When omitted,
+   *  every model under the provider prefix is claimed. */
+  modelIDs?: string[]
   /** Optional base URL override, normalized to an HTTPS (or loopback HTTP) root. */
   baseURL?: string
   /** Optional environment variable holding the API key. */

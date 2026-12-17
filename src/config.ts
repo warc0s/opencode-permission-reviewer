@@ -123,7 +123,7 @@ export function systemOneProviderIssue(value: unknown, model: string): string | 
     return "systemOneProvider must be an object"
   }
   const source = value as Record<string, unknown>
-  const known = new Set(["providerID", "baseURL", "apiKeyEnv", "allowInsecureHTTP"])
+  const known = new Set(["providerID", "modelIDs", "baseURL", "apiKeyEnv", "allowInsecureHTTP"])
   for (const key of Object.keys(source)) {
     if (!known.has(key)) return `systemOneProvider has unknown key "${key}"`
   }
@@ -136,13 +136,26 @@ export function systemOneProviderIssue(value: unknown, model: string): string | 
   }
   if (providerID.includes("/")) return "systemOneProvider.providerID must not contain '/'"
   let modelProvider: string
+  let modelID: string
   try {
-    modelProvider = splitModel(model).providerID
+    ;({ providerID: modelProvider, modelID } = splitModel(model))
   } catch {
     return `reviewer model "${model}" is invalid`
   }
   if (providerID !== modelProvider) {
     return `systemOneProvider.providerID "${providerID}" does not match the reviewer model provider "${modelProvider}"`
+  }
+  if (source.modelIDs !== undefined) {
+    if (
+      !Array.isArray(source.modelIDs) ||
+      source.modelIDs.length === 0 ||
+      !source.modelIDs.every((id) => typeof id === "string" && id.length > 0)
+    ) {
+      return "systemOneProvider.modelIDs must be a non-empty array of model IDs"
+    }
+    if (!source.modelIDs.includes(modelID)) {
+      return `systemOneProvider.modelIDs must include the reviewer model "${modelID}"`
+    }
   }
   if (source.baseURL !== undefined) {
     if (
@@ -183,6 +196,9 @@ export function resolveSystemOneProvider(
   const source = value as Record<string, unknown>
   const providerID = source.providerID as string
   const allowInsecureHTTP = source.allowInsecureHTTP === true
+  const modelIDs = Array.isArray(source.modelIDs)
+    ? [...new Set(source.modelIDs as string[])]
+    : undefined
   const baseURL =
     typeof source.baseURL === "string"
       ? normalizeSystemOneBaseURL(source.baseURL, allowInsecureHTTP)
@@ -190,6 +206,7 @@ export function resolveSystemOneProvider(
   const apiKeyEnv = typeof source.apiKeyEnv === "string" ? source.apiKeyEnv : undefined
   return {
     providerID,
+    ...(modelIDs === undefined ? {} : { modelIDs }),
     ...(baseURL === undefined ? {} : { baseURL }),
     ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
     ...(allowInsecureHTTP ? { allowInsecureHTTP: true } : {}),
@@ -635,9 +652,15 @@ export function isSystemOneReviewerModel(
   } catch {
     return false
   }
-  // A configured generic provider routes every model under its provider ID
-  // through the typed System One API.
-  if (provider !== undefined && parsed.providerID === provider.providerID) return true
+  // A configured generic provider routes its claimed models through the typed
+  // System One API: every model under the provider ID when `modelIDs` is
+  // omitted, otherwise only the listed model IDs.
+  if (
+    provider !== undefined &&
+    parsed.providerID === provider.providerID &&
+    (provider.modelIDs === undefined || provider.modelIDs.includes(parsed.modelID))
+  )
+    return true
   // Jev, Liquid d1, and Baseten's decision models use the typed System One API
   // rather than a chat-session transport.
   return (

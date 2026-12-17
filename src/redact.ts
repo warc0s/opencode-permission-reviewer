@@ -21,6 +21,22 @@
 
 const REDACT = (type: string) => `[REDACTED:${type}]`
 
+const PEM_BLOCK =
+  /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----([\s\S]{0,8192}?)-----END (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/g
+const PEM_HEADER = /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/
+// Key text near a header: within the next 256 characters, a base64 run of 24 or
+// more with a digit and a capital letter (whatever prefixes its line: a line
+// number, a comment marker, a quote), or an encrypted-key or armor header
+// line. A command that only names the header, as a secret scan does, has
+// words and paths after it instead.
+const PEM_KEY_START = String.raw`[\s\S]{0,256}?(?:(?=[A-Za-z0-9+/]{24})(?=[A-Za-z+/]{0,63}[0-9])(?=[a-z0-9+/]{0,63}[A-Z])|(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset):)`
+const PEM_TRUNCATED = new RegExp(`${PEM_HEADER.source}(?=${PEM_KEY_START})[\\s\\S]*`, "g")
+// One line of a key body besides base64: an armor checksum, or an
+// encrypted-PEM or armor header.
+const KEY_HEADER_LINE =
+  /^(?:|=[A-Za-z0-9+/]{4}|(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [\w .,-]*)$/
+const BASE64_LINE = /^[A-Za-z0-9+/]+={0,2}$/
+
 // Order matters: run specific token formats first, then URL userinfo, then
 // auth headers, then generic credential assignments. Each value-level rule
 // carries a `(?!\[REDACTED)` guard so a second pass is a no-op.
@@ -29,19 +45,16 @@ const RULES: ReadonlyArray<{ re: RegExp; replace: (match: string, groups: string
   // optional ` BLOCK` arm covers ASCII-armored GPG secret keys
   // (`-----BEGIN PGP PRIVATE KEY BLOCK-----`), which the simpler alternation
   // missed because of the trailing ` BLOCK`.
-  {
-    re: /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]{0,8192}?-----END (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----/g,
-    replace: () => REDACT("pem"),
-  },
+  { re: PEM_BLOCK, replace: () => REDACT("pem") },
   // Truncated PEM (BEGIN with no matching END within the complete-block
-  // window above): redact from the BEGIN marker to the end of the string so a
-  // long private key whose END was chopped by an upstream truncation cannot
-  // leak its tail. The `*` quantifier is a single greedy linear scan (no
-  // alternation), so it is safe from pathological backtracking.
-  {
-    re: /-----BEGIN (?:[A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*/g,
-    replace: () => REDACT("pem"),
-  },
+  // window above, and key text after it): redact from the BEGIN marker to the
+  // end of the string so a long private key whose END was chopped by an
+  // upstream truncation cannot leak its tail. The `*` quantifier is a single
+  // greedy linear scan (no alternation), so it is safe from pathological
+  // backtracking.
+  { re: PEM_TRUNCATED, replace: () => REDACT("pem") },
+  // A header with no key after it is only named: the rest stays readable.
+  { re: new RegExp(PEM_HEADER.source, "g"), replace: () => REDACT("pem") },
   // AWS access key ids: long-term (AKIA) and temporary/session (ASIA).
   { re: /\bA(?:KIA|SIA)[0-9A-Z]{16}\b/g, replace: () => REDACT("aws") },
   // GitHub tokens (ghu_ covers user-to-server OAuth tokens).
@@ -136,4 +149,43 @@ export function redactSecrets(input: string): string {
     })
   }
   return result
+}
+
+/** Whether redacting `input` hides more than key material: a private-key
+ *  header with key text but no end marker takes the rest of the text along,
+ *  and a block whose body is not a key takes whatever sits between its
+ *  markers. */
+export function redactionHidesTail(input: string): boolean {
+  let hidden = false
+  const rest = input.replace(PEM_BLOCK, (_block, body: string) => {
+    if (!isKeyBody(body)) hidden = true
+    return REDACT("pem")
+  })
+  return hidden || new RegExp(PEM_TRUNCATED.source).test(rest)
+}
+
+/** Whether a block's body is a key: full base64 lines, of which only the last
+ *  may be short, around armor headers. A command with an argument, an
+ *  operator or a call needs a character outside these, and a lone word is
+ *  too short for a line. A body of a few symbols, as in `sed '/BEGIN/,/END/p'`,
+ *  hides nothing that runs. */
+function isKeyBody(body: string): boolean {
+  if (/^[^A-Za-z0-9]{0,3}$/.test(body)) return true
+  // Escaped line breaks are a key inside JSON or a quoted string.
+  const lines = body.split(/\r?\n|\r|\\r\\n|\\n/).map((line) => line.trim())
+  const data = lines.filter((line) => !KEY_HEADER_LINE.test(line))
+  return (
+    data.length > 0 &&
+    data.every(
+      (line, index) =>
+        BASE64_LINE.test(line) && (line.length >= 40 || (index > 0 && index === data.length - 1)),
+    )
+  )
+}
+
+/** Whether `input` holds a private-key header. A field name is redacted only
+ *  with the serialized section, so a header there may hide the fields after
+ *  it. */
+export function hasPrivateKeyHeader(input: string): boolean {
+  return PEM_HEADER.test(input)
 }

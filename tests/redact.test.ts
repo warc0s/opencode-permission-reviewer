@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { DEFAULT_CONFIG } from "../src/config.ts"
 import { buildEvidence, buildTranscript, normalizeMessages } from "../src/context.ts"
 import { buildReviewerPrompt, DEFAULT_TENANT_POLICY } from "../src/policy.ts"
-import { redactSecrets } from "../src/redact.ts"
+import { redactionHidesTail, redactSecrets } from "../src/redact.ts"
 import { request } from "./helpers.ts"
 
 // Live-secret-shaped fixtures are built by string concatenation so that no
@@ -31,6 +31,8 @@ const PEM_END_RSA = "-----END RSA " + "PRIVATE KEY-----"
 const PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
 const PEM_END = "-----END " + "PRIVATE KEY-----"
 const PEM_BODY = "MIIEp" + "AIBAAKCAQEA"
+// A full key line, as the gate expects from a key body.
+const PEM_LINE = `${PEM_BODY}abcdef1234567890QwErTy0123456789`
 // GPG ASCII-armored secret key (note the trailing ` BLOCK`).
 const PGP_BEGIN = "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"
 const PGP_END = "-----END PGP " + "PRIVATE KEY BLOCK-----"
@@ -192,6 +194,40 @@ describe("redactSecrets — credential formats", () => {
     const out = redactSecrets(`config = ${truncated} more text here`)
     expect(out).not.toContain(`${PEM_BODY}abcdef`)
     expect(out).toContain("[REDACTED:pem]")
+  })
+
+  test("redacts a named header alone and a cut key to the end, however it is quoted", () => {
+    const body = PEM_LINE
+    expect(redactSecrets(`grep -rl "${PEM_BEGIN}" /srv/keys && echo found`)).toBe(
+      'grep -rl "[REDACTED:pem]" /srv/keys && echo found',
+    )
+    expect(redactSecrets(`x = "${PEM_BEGIN}"\nimport os`)).toBe('x = "[REDACTED:pem]"\nimport os')
+    // Words and paths after a named header are not key text.
+    for (const rest of [
+      " /home/user/projects/opencode/src/capability/parsers",
+      "\nUpdateConfigurationManagerService",
+      " /Users/x/Projects/MyApplication/Sources/Core",
+    ])
+      expect(redactSecrets(`grep "${PEM_BEGIN}"${rest}`)).toBe(`grep "[REDACTED:pem]"${rest}`)
+    for (const cut of [
+      `${PEM_BEGIN}\n${PEM_LINE} rest`,
+      `# ${PEM_BEGIN}\n# ${PEM_LINE}\n# rest`,
+      `00001| ${PEM_BEGIN}\n00002| ${PEM_LINE} rest`,
+      `"${PEM_BEGIN}\\n" + \\\n  "${PEM_LINE}" rest`,
+      `${PGP_BEGIN}\nHash: SHA256\n\n${PEM_LINE} rest`,
+      `[2025-12-17 10:11:12,123] [worker-12] [DEBUG] [com.example.KeyLoader] ${PEM_BEGIN}\n[2025-12-17 10:11:12,123] [worker-12] [DEBUG] [com.example.KeyLoader] ${PEM_LINE} rest`,
+      `infra/ansible/roles/deploy/files/deploy_key.pem:1:${PEM_BEGIN}\ninfra/ansible/roles/deploy/files/deploy_key.pem:2:${PEM_LINE} rest`,
+      `${PEM_BEGIN} ${body} rest`,
+      `"${PEM_BEGIN}" "${body}" rest`,
+      `{"key": "${PEM_BEGIN}\\n${PEM_LINE}\\n"} rest`,
+      `"${PEM_BEGIN}\\n"\n  "${PEM_LINE}" rest`,
+      `key: |\n  ${PEM_BEGIN}\n  ${PEM_LINE}\n rest`,
+      `${PEM_BEGIN_RSA}\r\nProc-Type: 4,ENCRYPTED\r\n rest`,
+    ]) {
+      const out = redactSecrets(`config ${cut}`)
+      expect(out).not.toContain(PEM_LINE)
+      expect(out).not.toContain("rest")
+    }
   })
 
   test("redacts a truncated PEM longer than the historical 4096 window to the end", () => {
@@ -379,5 +415,25 @@ describe("tenant policy redaction", () => {
     // The default policy mentions secrets/credentials in prose but contains no
     // literal credential assignment, so redaction must be a no-op on it.
     expect(redactSecrets(DEFAULT_TENANT_POLICY)).toBe(DEFAULT_TENANT_POLICY)
+  })
+})
+
+describe("redactionHidesTail", () => {
+  test("is true only when redaction hides more than key material", () => {
+    expect(redactionHidesTail(`${PEM_BEGIN}\n${PEM_LINE}\n${PEM_END}`)).toBe(false)
+    expect(
+      redactionHidesTail(`${PGP_BEGIN}\nVersion: GnuPG v2\n\n${PEM_LINE}\n=Ab3+\n${PGP_END}`),
+    ).toBe(false)
+    expect(redactionHidesTail(`${PGP_BEGIN}\n${PEM_LINE}`)).toBe(true)
+    // A block too long to redact whole is cut at its header.
+    expect(redactionHidesTail(`${PEM_BEGIN}\n${`${PEM_LINE}\n`.repeat(200)}${PEM_END}`)).toBe(true)
+    expect(
+      redactionHidesTail(`${PEM_BEGIN}\n${PEM_LINE}\n${PEM_END} ${PEM_BEGIN_RSA}\n${PEM_LINE}`),
+    ).toBe(true)
+    // A header that is only named hides nothing.
+    expect(redactionHidesTail(`grep -r -- "${PEM_BEGIN_RSA}" . && rm x`)).toBe(false)
+    expect(redactionHidesTail(`${PEM_BEGIN}\n${PEM_LINE}\n${PEM_END} ${PEM_BEGIN_RSA}`)).toBe(false)
+    expect(redactionHidesTail(`${PEM_BEGIN_RSA} ; ls ; ${PEM_END_RSA}`)).toBe(true)
+    expect(redactionHidesTail("no key here")).toBe(false)
   })
 })

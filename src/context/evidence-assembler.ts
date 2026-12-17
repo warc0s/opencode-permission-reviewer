@@ -16,6 +16,7 @@ import { parseCommand } from "../capability/command-parser.ts"
 import { analyzeCapability } from "../capability/bash-analyzer.ts"
 import type { EvidenceProvider } from "../evidence/provider.ts"
 import { shellWorkdir, statedShellWorkdir } from "../evidence/shell-workdir.ts"
+import { requestedCommands } from "../evidence/source-command.ts"
 import type { SshAuditSummary } from "../ssh-evidence.ts"
 import { SshEvidenceProvider } from "../evidence/ssh-provider.ts"
 import { LocalScriptEvidenceProvider } from "../evidence/local-script-provider.ts"
@@ -103,9 +104,10 @@ export async function assembleEvidence(
   let parsed
   let capability
   if (request.permission === "bash") {
+    const commands = requestedCommands(request)
     const command =
-      typeof request.metadata.command === "string"
-        ? request.metadata.command
+      commands.length > 0
+        ? commands.join("\n")
         : request.patterns.filter((p) => typeof p === "string").join("\n")
     if (command.trim()) {
       try {

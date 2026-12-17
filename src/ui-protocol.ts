@@ -46,6 +46,17 @@ function boundedText(value: string, max: number): string {
 
 export function permissionAction(request: PermissionRequest): string {
   const metadata = request.metadata
+  const input = metadata.toolInput
+  const { code, language } =
+    typeof input === "object" && input !== null && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {}
+  const command = typeof metadata.command === "string" ? metadata.command.trim() : ""
+  // A code tool's code, when no command stands for it, under its language's name.
+  if (request.permission === "bash" && command === "" && typeof code === "string" && code.trim()) {
+    const name = typeof language === "string" && language.trim() ? language.trim() : "code"
+    return boundedText(`${name}: ${code}`, 500)
+  }
   const candidates = [
     metadata.command,
     metadata.filepath,

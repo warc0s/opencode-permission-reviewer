@@ -70,12 +70,18 @@ export interface RiskPolicy {
  *  interactive decision stored outside the repo. */
 export type RepositoryTrust = "trusted" | "untrusted" | "unknown"
 
-/** A declarative policy condition: matches capability/actor facts. Every field
- *  is optional; the rule matches when ALL specified fields match. A missing
+/** A declarative policy condition: matches the request and its capability/actor
+ *  facts. Every field is optional; the rule matches when ALL specified fields match. A missing
  *  `when` (or `{ always: true }`) makes the rule universal. */
 export interface PolicyCondition {
   /** Explicit catch-all: valid only as the sole key. */
   always?: true
+  /** Permission actions, such as `edit` or `github_*`. */
+  action?: string[]
+  /** Patterns for what the action targets: paths for file actions, otherwise the
+   *  text the host reports. One matching resource is enough, except for an
+   *  `allow` rule, which must cover them all. */
+  resource?: string[]
   actionClass?: CapabilityActionClass[]
   actorProfile?: ActorProfile[]
   writesWorkspace?: boolean

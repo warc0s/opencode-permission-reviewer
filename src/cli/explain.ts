@@ -26,6 +26,7 @@ import {
   filterProjectAllowRules,
   hashEffectivePolicy,
 } from "../policy/policy-engine.ts"
+import { resolvePolicyTarget } from "../policy/request-target.ts"
 import { expandHome, resolveAuditPath, readAuditSummary, type AuditSummary } from "../audit.ts"
 import { runInit, probeOpencodeVersion } from "./init.ts"
 import { normalizeV2Permission } from "../opencode/v2/permission-codec.ts"
@@ -229,6 +230,7 @@ Reads a permission request JSON, runs the capability analyzer and policy engine
         }
       : {}),
   }
+  const target = await resolvePolicyTarget(pending, { directory, worktree }, config.policyRules)
   const parsedCmd =
     request.permission === "bash" && command.trim() ? parseCommand(command) : undefined
   if (await changesProtectedConfig(pending, { directory, worktree, parsed: parsedCmd }))
@@ -240,12 +242,12 @@ Reads a permission request JSON, runs the capability analyzer and policy engine
       worktree,
       statedShellWorkdir(pending, directory) ?? null,
     )
-    const policyTrace = evaluatePolicy(capability, undefined, config, config.policyRules)
+    const policyTrace = evaluatePolicy(capability, undefined, config, config.policyRules, target)
     result.capability = capability
     result.policyTrace = policyTrace
   } else {
     result.capability = null
-    result.policyTrace = evaluatePolicy(undefined, undefined, config, config.policyRules)
+    result.policyTrace = evaluatePolicy(undefined, undefined, config, config.policyRules, target)
   }
   console.log(JSON.stringify(result, null, 2))
   return 0

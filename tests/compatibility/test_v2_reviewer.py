@@ -379,6 +379,39 @@ def test_v2_review_scope_after_saved_approval(launch_host, activate_host, model_
 
 
 @pytest.mark.parametrize("host_version", V2_VERSIONS)
+def test_v2_path_rules_decide_before_the_reviewer(launch_host, activate_host, model_server, host_version):
+    binary = os.environ[f"OPENCODE_V2_{host_version.replace('.', '_')}"]
+    package = os.environ.get("PLUGIN_PACKAGE_PATH", str(Path(__file__).resolve().parents[2]))
+    def rule(pattern, effect):
+        return {"id": pattern, "source": "global", "effect": effect, "reason": f"Fixture rule for {pattern}",
+                "when": {"action": ["edit"], "resource": [pattern]}}
+    host = launch_host("v2", binary, {"plugins": [package]}, reviewer={"model": "fixture/reviewer",
+                       "timeoutMs": 15000, "reviewBudgetMs": 30000, "reviewScope": "always", "enforcementMode": "enforce",
+                       "policyRules": [rule("infra/prod/**", "deny"), rule(".github/**", "manual")]},
+                       global_config=reviewer_provider(model_server))
+    activate_host(host, "v2")
+    production = Path(host["project"]) / "infra" / "prod"
+    production.mkdir(parents=True)
+    (Path(host["project"]) / "shortcut").symlink_to(production)
+    session = request(host, "/api/session", {"title": "Fixture operation",
+                      "location": {"directory": str(host["project"])}})
+    session_id = session.get("data", session)["id"]
+
+    def edit(*resources):
+        return request(host, f"/api/session/{session_id}/permission",
+                       {"action": "edit", "resources": list(resources), "metadata": {}})["data"]["effect"]
+
+    calls = len(model_server["calls"])
+    assert edit("infra/prod/main.tf") == "deny"
+    assert edit("src/a.ts", "infra/prod/main.tf") == "deny"
+    assert edit("shortcut/main.tf") == "deny"
+    assert edit(".github/workflows/ci.yml") == "ask"
+    assert len(model_server["calls"]) == calls, "A path rule must decide without a model call"
+    edit("src/a.ts")
+    assert len(model_server["calls"]) > calls
+
+
+@pytest.mark.parametrize("host_version", V2_VERSIONS)
 def test_v2_reuses_mcp_free_reviewer_location(launch_host, activate_host, model_server, host_version, tmp_path):
     binary = os.environ[f"OPENCODE_V2_{host_version.replace('.', '_')}"]
     package = os.environ.get("PLUGIN_PACKAGE_PATH", str(Path(__file__).resolve().parents[2]))

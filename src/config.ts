@@ -371,6 +371,7 @@ export function countInvalidPolicyRules(value: unknown): number {
 }
 /** Validate a policy condition's sub-fields; return null if malformed (so a bad
  *  rule is dropped rather than crashing the engine at match time). */
+const CONDITION_PATTERN_KEYS = ["action", "resource"] as const
 const CONDITION_LIST_KEYS = ["actionClass", "actorProfile", "repositoryTrust"] as const
 const CONDITION_FLAG_KEYS = [
   "writesWorkspace",
@@ -392,7 +393,12 @@ function validateCondition(value: Record<string, unknown>): PolicyCondition | nu
   // An unknown key (usually a typo) must drop the rule: silently discarding it
   // could strip the rule's only condition and turn a narrow rule into a
   // universal match.
-  const knownKeys = new Set<string>(["always", ...CONDITION_LIST_KEYS, ...CONDITION_FLAG_KEYS])
+  const knownKeys = new Set<string>([
+    "always",
+    ...CONDITION_PATTERN_KEYS,
+    ...CONDITION_LIST_KEYS,
+    ...CONDITION_FLAG_KEYS,
+  ])
   for (const key of Object.keys(value)) {
     if (!knownKeys.has(key)) return null
   }
@@ -402,6 +408,11 @@ function validateCondition(value: Record<string, unknown>): PolicyCondition | nu
     return { always: true }
   }
   const out: Record<string, unknown> = {}
+  for (const key of CONDITION_PATTERN_KEYS) {
+    if (value[key] === undefined) continue
+    if (!isPatternArray(value[key])) return null
+    out[key] = value[key]
+  }
   // List conditions are matched with `includes()` at match time, so a member
   // outside the closed set (usually a typo) would never match and would
   // silently disable the rule. Rejecting it drops the rule through the normal
@@ -440,6 +451,11 @@ function validateCondition(value: Record<string, unknown>): PolicyCondition | nu
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string")
+}
+
+/** A non-empty array of patterns. Blank or padded text would never match. */
+function isPatternArray(value: unknown): value is string[] {
+  return isStringArray(value) && value.length > 0 && value.every((v) => v !== "" && v === v.trim())
 }
 
 /** A non-empty string array whose members all belong to the closed set. */

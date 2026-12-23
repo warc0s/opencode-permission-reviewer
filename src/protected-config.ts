@@ -21,7 +21,7 @@ const READ_PERMISSIONS = new Set(["read", "glob", "grep", "list", "skill"])
 
 /** Permissions whose relative paths name files. Elsewhere a bare string may be
  *  any argument, so it counts only when it is written as a path. */
-const FILE_PERMISSIONS = new Set([
+export const FILE_PERMISSIONS = new Set([
   "edit",
   "write",
   "patch",
@@ -91,7 +91,7 @@ async function realPathOf(path: string): Promise<string | undefined> {
 }
 
 /** The path with every link of its existing part followed, also before `..`. */
-async function physicalPath(path: string): Promise<string> {
+export async function physicalPath(path: string): Promise<string> {
   for (let up = path.search(PARENT_STEP); up >= 0; up = path.search(PARENT_STEP)) {
     const above = dirname(await physicalPath(path.slice(0, up) || "/"))
     path = `${above === "/" ? "" : above}${path.slice(up + 3)}` || "/"
@@ -134,7 +134,7 @@ async function protectedPaths(): Promise<string[]> {
 }
 
 /** Expand the home references a shell or a tool accepts at the start of a path. */
-function expandStart(value: string): string {
+export function expandStart(value: string): string {
   if (/^file:/i.test(value)) {
     try {
       return fileURLToPath(new URL(value))

@@ -6,6 +6,7 @@ import type {
 } from "../types.ts"
 import { emergencyBrakeReason } from "../emergency-brake.ts"
 import { evaluatePolicy } from "../policy/policy-engine.ts"
+import { resolvePolicyTarget } from "../policy/request-target.ts"
 import { applyEscalationDisposition } from "../escalation.ts"
 import { sourceCommand } from "../evidence/source-command.ts"
 import { PROTECTED_CONFIG_REASON } from "../protected-config.ts"
@@ -53,7 +54,14 @@ export async function evaluateReview(
   const envelope = await ports.collect(request)
   if (envelope.preflightDenial) return deny(envelope.preflightDenial, false)
   if (!ports.active()) return superseded()
-  const trace = evaluatePolicy(envelope.capability, envelope.actor, config, config.policyRules)
+  const trace = evaluatePolicy(
+    envelope.capability,
+    envelope.actor,
+    config,
+    config.policyRules,
+    await resolvePolicyTarget(envelope.request, envelope, config.policyRules),
+  )
+  if (!ports.active()) return superseded()
   envelope.policyTrace = trace
   ports.observe(envelope)
   if (config.enforcementMode === "enforce" && trace.finalRoute !== "review") {

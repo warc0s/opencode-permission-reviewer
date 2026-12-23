@@ -539,6 +539,56 @@ omit `when` entirely, or use `"when": { "always": true }` (valid only alone).
 When a catch-all comes from the trusted global config it simply matches
 everything; project-sourced allow rules are still rejected outright.
 
+#### Rules for paths and actions
+
+`action` and `resource` in `when` decide by what a request touches, before any
+model call. This global config blocks edits to production and always asks you
+about CI files:
+
+```jsonc
+{
+  "enforcementMode": "enforce", // the default, "observe", only records the match
+  "policyRules": [
+    {
+      "id": "production",
+      "source": "global",
+      "when": { "action": ["edit"], "resource": ["infra/prod/**"] },
+      "effect": "deny",
+      "reason": "Production changes are made by hand",
+    },
+    {
+      "id": "ci",
+      "source": "global",
+      "when": { "action": ["edit"], "resource": [".github/**"] },
+      "effect": "manual",
+      "reason": "CI changes need a person",
+    },
+  ],
+}
+```
+
+- Both take a list of patterns. `*` matches any text, `/` included, `?` matches one
+  character, and case is ignored.
+- `edit` covers every file-changing tool (`edit`, `write`, `patch`). `shell` and
+  `bash` are the same action, and so are `subagent` and `task`. MCP tools are
+  `<server>_<tool>`, so `github_*` covers one server.
+- Paths can be relative to the session directory or the worktree, absolute, or
+  start with `~/`. Links and `..` are resolved, so another route to the same file
+  also matches. For other actions, `resource` is the text OpenCode reports, such
+  as a command or a URL.
+- One matching file is enough for a rule to apply to a patch. An `allow` rule must
+  cover all of them, and the request is still reviewed.
+- Rules see only the requests the plugin reviews. If your configuration already
+  allows edits, use `ask` for them or set `reviewScope: "always"`.
+- **An `edit` rule does not cover the terminal.** A command such as
+  `sed -i ... infra/prod/main.tf` is a `shell` action, which the reviewer judges.
+
+Check a rule without running anything:
+
+```sh
+echo '{"action":"edit","resources":["infra/prod/main.tf"]}' | bunx opencode-permission-reviewer explain
+```
+
 #### Reviewing actions that are already allowed
 
 By default the reviewer sees only what OpenCode asks about. When you answer

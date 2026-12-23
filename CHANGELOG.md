@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approval stays silent, a denial blocks the action, and an escalation asks you.
   The default, `"ask"`, keeps the current behavior. Only the global config can set
   it, and `doctor` shows it.
+- `policyRules` conditions accept `action` and `resource` patterns, so a rule can
+  deny edits to `infra/prod/**` or always ask about `.github/**` without a model
+  call. Paths match through links, `..`, and the destination of a moved file.
 
 ## [2.6.1] - 2026-12-17
 

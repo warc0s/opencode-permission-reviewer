@@ -7,11 +7,12 @@ import type {
   PolicyTrace,
   ReviewerConfig,
 } from "../types.ts"
+import { matchesAction, matchesResources, type PolicyTarget } from "./request-target.ts"
 
 /*
  * Declarative policy engine (Layer B).
  *
- * Evaluates capability + actor facts against a rule set and produces a
+ * Evaluates the request and its capability + actor facts against a rule set and produces a
  * PolicyTrace. The engine is pure logic — it never calls the LLM, never modifies
  * the request, and never throws. Match semantics are MOST-RESTRICTIVE: when
  * multiple rules match, the most restrictive effect wins (deny > manual > review
@@ -37,7 +38,8 @@ const EFFECT_SEVERITY: Record<PolicyRule["effect"], number> = {
 const EMPTY_TRACE_ROUTE = "review" as const
 
 /**
- * Evaluate the declarative policy against capability and actor facts.
+ * Evaluate the declarative policy against capability and actor facts, and against
+ * the request's target. Without a target, `action` and `resource` never match.
  * Never throws — returns a trace with an empty matchedRules list on any failure.
  */
 export function evaluatePolicy(
@@ -45,13 +47,17 @@ export function evaluatePolicy(
   actor: ActorContext | undefined,
   config: ReviewerConfig,
   rules: PolicyRule[] = [],
+  target?: PolicyTarget,
 ): PolicyTrace {
   const effectiveRules = filterProjectAllowRules(rules)
   const effectivePolicyHash = hashEffectivePolicy(effectiveRules, config)
   const matched: PolicyTrace["matchedRules"] = []
 
   for (const rule of effectiveRules) {
-    if (matches(rule.when, capability, actor, config)) {
+    if (
+      matches(rule.when, capability, actor, config) &&
+      matchesTarget(rule.when, target, rule.effect === "allow")
+    ) {
       matched.push({
         id: rule.id,
         source: rule.source,
@@ -134,6 +140,17 @@ function matches(
     if (!cond.repositoryTrust.includes(config.repositoryTrust)) return false
   }
   return true
+}
+
+function matchesTarget(
+  cond: PolicyCondition | undefined,
+  target: PolicyTarget | undefined,
+  every: boolean,
+): boolean {
+  if (cond?.action !== undefined && !(target && matchesAction(target, cond.action))) return false
+  return (
+    cond?.resource === undefined || !!(target && matchesResources(target, cond.resource, every))
+  )
 }
 
 /** Hash of everything that deterministically shapes a policy outcome: the

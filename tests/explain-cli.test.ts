@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -49,6 +49,46 @@ describe("explain CLI", () => {
       expect(parsed.configuration).toBe("effective")
       expect(parsed.policyTrace.mode).toBe("observe")
       expect(parsed.policyTrace.finalRoute).toBe("review")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test("shows which path rule an edit matches", async () => {
+    const home = mkdtempSync(join(tmpdir(), "reviewer-explain-"))
+    try {
+      mkdirSync(join(home, ".config", "opencode"), { recursive: true })
+      writeFileSync(
+        join(home, ".config", "opencode", "permission-reviewer.jsonc"),
+        JSON.stringify({
+          enforcementMode: "enforce",
+          policyRules: [
+            {
+              id: "production",
+              source: "global",
+              when: { action: ["edit"], resource: ["infra/prod/**"] },
+              effect: "deny",
+              reason: "Production is changed by hand",
+            },
+          ],
+        }),
+      )
+      for (const [path, expected] of [
+        ["infra/prod/main.tf", "deny"],
+        ["infra/dev/main.tf", "review"],
+      ] as const) {
+        const proc = Bun.spawn({
+          cmd: ["bun", "run", "src/cli/explain.ts", "--project", home],
+          cwd: import.meta.dir + "/..",
+          env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config") },
+          stdin: new TextEncoder().encode(JSON.stringify({ action: "edit", resources: [path] })),
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        expect(await proc.exited).toBe(0)
+        const { policyTrace } = JSON.parse(await new Response(proc.stdout).text())
+        expect(policyTrace.finalRoute).toBe(expected)
+      }
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

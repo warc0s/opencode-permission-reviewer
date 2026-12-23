@@ -650,7 +650,8 @@ settings can only block more, never relax security.
 `audit` defaults to `true`. Each completed review appends one JSON object to
 the audit path, which is created with — and kept at — mode `0600`: a
 pre-existing audit file with looser permissions is tightened before it
-receives new records (`schemaVersion: 3`): outcome, decision source,
+receives new records (`schemaVersion: 3`): outcome, what OpenCode had decided
+before the review (`hostEffect`: `ask` or `allow`), decision source,
 rationale, risk, authorization, confidence, per-phase latency, reviewer model,
 optional `reviewerOutcome` / `escalationDisposition` (to distinguish an explicit
 deny from fail-closed escalate→deny), optional System One escalation origin,

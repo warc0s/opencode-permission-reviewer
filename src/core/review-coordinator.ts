@@ -381,6 +381,8 @@ export class ReviewCoordinator {
       generation: this.generation,
       directory: this.ctx.directory,
       nativeAction: request.permission,
+      // V1 publishes a request only when its rules resolve to ask.
+      hostEffect: "ask",
       pluginVersion: packageInfo.version,
       effectiveConfigHash: createHash("sha256").update(JSON.stringify(this.config)).digest("hex"),
       actionFingerprint: "v1:" + actionHash(request),

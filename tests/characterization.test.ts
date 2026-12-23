@@ -251,6 +251,7 @@ describe("characterization gaps (baseline prereq)", () => {
     expect(audits).toHaveLength(1)
     expect(audits[0]!.schemaVersion).toBe(3)
     expect(audits[0]!.hostGeneration).toBe("v1")
+    expect(audits[0]!.hostEffect).toBe("ask")
     expect(audits[0]!.application).toBe("reply-accepted")
     expect(audits[0]!.reviewID).not.toBe(audits[0]!.hostRequestID)
     expect(audits[0]!.decisionSchemaVersion).toBe(2)

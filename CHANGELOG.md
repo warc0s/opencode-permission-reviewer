@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `policyRules` conditions accept `action` and `resource` patterns, so a rule can
   deny edits to `infra/prod/**` or always ask about `.github/**` without a model
   call. Paths match through links, `..`, and the destination of a moved file.
+- Audit records include `hostEffect`, what OpenCode had decided before the review,
+  so a report can tell the actions that only `reviewScope: "always"` covered.
 
 ## [2.6.1] - 2026-12-17
 

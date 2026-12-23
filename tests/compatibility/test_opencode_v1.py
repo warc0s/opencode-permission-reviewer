@@ -89,6 +89,7 @@ def test_v1_reviewer_applies_decision(launch_host, version, model_server, outcom
     assert records[-1]["schemaVersion"] == 3
     assert records[-1]["hostVersion"] == version
     assert records[-1]["application"] == "reply-accepted"
+    assert records[-1]["hostEffect"] == "ask"
     assert records[-1]["reviewID"] != records[-1]["hostRequestID"]
     if outcome == "allow":
         tool = next(part for message in messages for part in message.get("parts", []) if part.get("type") == "tool")

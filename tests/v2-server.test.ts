@@ -244,6 +244,11 @@ test("the always scope reviews what the host already allows, but not reads or de
       const read: Input = { ...harness.input(), action: "read", resources: [".env"] }
       await harness.evaluate(read)
       expect(harness.reviews()).toBe(3)
+      expect((await harness.records()).map((record) => record.hostEffect)).toEqual([
+        "allow",
+        "allow",
+        "ask",
+      ])
       expect(await harness.rpc.status()).toMatchObject({ reviewScope: "always" })
     } finally {
       await harness.cleanup()

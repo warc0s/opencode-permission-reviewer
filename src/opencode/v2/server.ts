@@ -183,7 +183,8 @@ export async function setupWithServices(
   const permissionRegistration = await ctx.permission.hook("evaluate", async (input) => {
     const reviewAllowed =
       config.reviewScope === "always" && !UNREVIEWED_WHEN_ALLOWED.has(input.action)
-    if (input.effect !== "ask" && !(input.effect === "allow" && reviewAllowed)) return
+    const hostEffect = input.effect
+    if (hostEffect !== "ask" && !(hostEffect === "allow" && reviewAllowed)) return
     if (disposed || !eventStreamHealthy) {
       input.effect = "deny"
       input.message = disposed
@@ -207,6 +208,7 @@ export async function setupWithServices(
             directory,
             sessionID: input.sessionID,
             nativeAction: input.action,
+            hostEffect,
             permission: input.action,
             outcome: "deny",
             reason: "Reviewer concurrency limit reached",
@@ -389,6 +391,7 @@ export async function setupWithServices(
             generation,
             directory,
             nativeAction: input.action,
+            hostEffect,
             sessionID: input.sessionID,
             permission: normalized?.request.permission ?? input.action,
             timestamp: new Date().toISOString(),

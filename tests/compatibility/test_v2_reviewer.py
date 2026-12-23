@@ -374,8 +374,8 @@ def test_v2_review_scope_after_saved_approval(launch_host, activate_host, model_
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and len(audit_records(host)) < expected:
         time.sleep(0.05)
-    outcomes = [record["outcome"] for record in audit_records(host)]
-    assert outcomes == ["escalate", "deny", "allow"][:expected], outcomes
+    outcomes = [(record["hostEffect"], record["outcome"]) for record in audit_records(host)]
+    assert outcomes == [("ask", "escalate"), ("allow", "deny"), ("allow", "allow")][:expected], outcomes
 
 
 @pytest.mark.parametrize("host_version", V2_VERSIONS)

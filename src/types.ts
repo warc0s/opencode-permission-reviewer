@@ -311,6 +311,9 @@ export interface ReviewAuditRecord {
   hostVersion?: string
   generation?: string
   nativeAction?: string
+  /** What the host had decided before the review. "allow" appears only with
+   *  `reviewScope: "always"`. */
+  hostEffect?: "ask" | "allow"
   directory?: string
   application?:
     | "evaluation-returned"

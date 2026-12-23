@@ -20,6 +20,10 @@ export const server: Plugin = async (input, options) => {
     console.error(`[opencode-permission-reviewer] ${message}`, details ?? "")
   }
   const logger = config.debug ? debugLogger : undefined
+  if (config.reviewScope === "always")
+    debugLogger(
+      'reviewScope "always" needs OpenCode V2: V1 only reports "ask" requests, so allowed actions are not reviewed',
+    )
   // Audit-write failures stay visible even without debug: the audit trail is
   // the traceability guarantee, and silently losing records hides it.
   const writeAudit = createAuditWriter(config, config.debug ? logger : debugLogger)

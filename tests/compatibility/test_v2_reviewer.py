@@ -329,6 +329,55 @@ def test_v2_reviewer_applies_and_cleans_up(launch_host, activate_host, model_ser
                    for message in context["data"] if message["type"] == "assistant" for part in message["content"]), context
 
 
+@pytest.mark.parametrize("scope", ["ask", "always"])
+@pytest.mark.parametrize("host_version", V2_VERSIONS)
+def test_v2_review_scope_after_saved_approval(launch_host, activate_host, model_server, host_version, scope):
+    """An "Allow always" reply ends the reviews in the default scope, not in the always scope."""
+    binary = os.environ[f"OPENCODE_V2_{host_version.replace('.', '_')}"]
+    package = os.environ.get("PLUGIN_PACKAGE_PATH", str(Path(__file__).resolve().parents[2]))
+    # Configured globally, the plugin also loads in the reviewer's own location.
+    provider = {**reviewer_provider(model_server), "plugins": [package]}
+    host = launch_host("v2", binary, None, reviewer={"model": "fixture/reviewer", "timeoutMs": 15000,
+                       "reviewBudgetMs": 30000, "reviewScope": scope}, global_config=provider)
+    activate_host(host, "v2")
+    session = request(host, "/api/session", {"title": "Fixture operation",
+        "location": {"directory": str(host["project"])},
+        "permissions": [{"action": "edit", "resource": "*", "effect": "ask"}]})
+    session_id = session.get("data", session)["id"]
+    prefix = f"/api/session/{session_id}/permission"
+
+    def ask(action, resource, metadata=None):
+        return request(host, prefix, {"action": action, "resources": [resource], "save": ["*"],
+                                      "metadata": metadata or {}})["data"]
+
+    model_server["decision"]["outcome"] = "escalate"
+    pending = ask("edit", "src/first.ts")
+    assert pending["effect"] == "ask", pending
+    field = "reply" if host_version == "2.0.3" else "decision"
+    request(host, f"{prefix}/{pending['id']}/reply", {field: "always"})
+
+    model_server["decision"].update(outcome="deny", risk_level="high")
+    calls = len(model_server["calls"])
+    assert ask("edit", "src/second.ts")["effect"] == ("allow" if scope == "ask" else "deny")
+    assert (len(model_server["calls"]) > calls) == (scope == "always")
+
+    calls = len(model_server["calls"])
+    assert ask("read", "src/second.ts")["effect"] == "allow"
+    assert len(model_server["calls"]) == calls
+
+    model_server["decision"].update(outcome="allow", risk_level="low")
+    # No rule names this action: the host's own default allows it.
+    assert ask("shell", "printf *", {"command": "printf harmless"})["effect"] == "allow"
+    assert not request(host, prefix)["data"], "An approval must not leave a prompt open"
+
+    expected = 1 if scope == "ask" else 3
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and len(audit_records(host)) < expected:
+        time.sleep(0.05)
+    outcomes = [record["outcome"] for record in audit_records(host)]
+    assert outcomes == ["escalate", "deny", "allow"][:expected], outcomes
+
+
 @pytest.mark.parametrize("host_version", V2_VERSIONS)
 def test_v2_reuses_mcp_free_reviewer_location(launch_host, activate_host, model_server, host_version, tmp_path):
     binary = os.environ[f"OPENCODE_V2_{host_version.replace('.', '_')}"]

@@ -19,6 +19,8 @@ import { createIsolatedLocation, waitForIsolationActive } from "./isolated-locat
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0]
 const TOOL = "permission_reviewer_result"
+/** The permission action a reviewer session answers with. */
+export { TOOL as REVIEW_RESULT_TOOL }
 const resultSchema = z
   .object({
     version: z.literal(2),

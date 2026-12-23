@@ -38,6 +38,7 @@ describe("doctor", () => {
       expect(stderr).toContain("mode:       observe")
       expect(stderr).toContain("declarative rules audited only")
       expect(stderr).toContain("reviewer auto-allow/deny remains active")
+      expect(stderr).toContain("scope:      ask")
       expect(stderr).toContain("writable:   yes")
     } finally {
       rmSync(home, { recursive: true })

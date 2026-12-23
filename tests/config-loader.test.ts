@@ -266,6 +266,34 @@ describe("config loader — trust boundary", () => {
     }
   })
 
+  test("only trusted config chooses reviewScope", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
+    const globalPath = join(dir, "global.jsonc")
+    try {
+      mkdirSync(join(dir, ".opencode"), { recursive: true })
+      setGlobalConfigPathForTests(globalPath)
+      expect(loadResolvedConfig(undefined, dir).reviewScope).toBe("ask")
+      for (const [trusted, untrusted] of [
+        ["always", "ask"],
+        ["ask", "always"],
+      ] as const) {
+        writeFileSync(globalPath, JSON.stringify({ reviewScope: trusted }))
+        writeFileSync(projectConfigPath(dir), JSON.stringify({ reviewScope: untrusted }))
+        expect(loadResolvedConfig(undefined, dir).reviewScope).toBe(trusted)
+        expect(
+          loadResolvedConfig({ reviewScope: untrusted }, undefined, "unknown").reviewScope,
+        ).toBe(trusted)
+      }
+      writeFileSync(globalPath, JSON.stringify({ reviewScope: "allways" }))
+      const mistyped = loadResolvedConfig(undefined)
+      expect(mistyped.reviewScope).toBe("ask")
+      expect(mistyped.configDegraded!.join(" ")).toContain('reviewScope "allways"')
+    } finally {
+      setGlobalConfigPathForTests(isolatedGlobal)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("project config cannot widen riskPolicy.allow cells", () => {
     const dir = mkdtempSync(join(tmpdir(), "reviewer-cfg-"))
     try {

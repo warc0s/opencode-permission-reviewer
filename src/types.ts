@@ -119,6 +119,8 @@ export interface PolicyTrace {
 
 export type ReviewerOutputFormat = "json_schema" | "text"
 
+export type ReviewScope = "ask" | "always"
+
 export interface EscalationReviewerConfig {
   model: string
   variant: string
@@ -201,6 +203,10 @@ export interface ReviewerConfig {
   /** When "observe", actor evidence is collected and audited but never enforces
    *  new gates; "enforce" applies declarative policy routes. */
   enforcementMode: "observe" | "enforce"
+  /** Which requests reach the reviewer. "ask": only those the host would ask
+   *  about. "always": also those it already allows, reads aside, so a saved
+   *  "Allow always" does not end the reviews. Needs a V2 host. */
+  reviewScope: ReviewScope
   /**
    * How internal `escalate` results are disposed before UI/reply.
    * - `manual` (default): leave the request for a human (interactive mode).

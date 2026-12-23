@@ -17,6 +17,7 @@ async function fixture(
     connectionError?: boolean
     budget?: number
     hostVersion?: string
+    config?: Parameters<typeof config>[0]
   } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), "reviewer-server-contract-"))
@@ -94,7 +95,13 @@ async function fixture(
     },
   } as unknown as OpenCodeClient
   const dispose = await setupWithServices(ctx, {
-    loadConfig: () => config({ audit: true, auditPath, reviewBudgetMs: options.budget ?? 5000 }),
+    loadConfig: () =>
+      config({
+        audit: true,
+        auditPath,
+        reviewBudgetMs: options.budget ?? 5000,
+        ...options.config,
+      }),
     connect: async () => {
       if (options.connectionError) throw new Error("Connection identity mismatch")
       return client
@@ -193,6 +200,67 @@ test("server maps decisions without elevating existing allow or deny and reports
       const after = harness.input()
       await harness.evaluate(after)
       expect(after.effect).toBe("deny")
+    } finally {
+      await harness.cleanup()
+    }
+  }
+})
+
+test("the always scope reviews what the host already allows, but not reads or denials", async () => {
+  for (const kind of ["allow", "deny", "escalate"] as const) {
+    const harness = await fixture({
+      config: { reviewScope: "always" },
+      result: { kind, reason: "Fixture outcome", decision: decision(kind) },
+    })
+    try {
+      const allowed = { ...harness.input(), effect: "allow" as const }
+      harness.tool("execute.before", {
+        sessionID: "ses_main",
+        messageID: "msg_edit",
+        id: "call_edit",
+        input: { path: "src/a.ts", oldString: "a", newString: "b" },
+      })
+      const edit = {
+        ...allowed,
+        action: "edit",
+        resources: ["src/a.ts"],
+        metadata: {},
+        source: { type: "tool", messageID: "msg_edit", id: "call_edit" },
+      }
+      for (const input of [allowed, edit] as Input[]) {
+        await harness.evaluate(input)
+        expect(input.effect).toBe(kind === "escalate" ? "ask" : kind)
+      }
+      expect(harness.reviews()).toBe(2)
+      const denied: Input = { ...harness.input(), effect: "deny" }
+      await harness.evaluate(denied)
+      expect(denied.effect).toBe("deny")
+      for (const action of ["read", "grep", "external_directory", "permission_reviewer_result"]) {
+        const untouched: Input = { ...allowed, action, effect: "allow" }
+        await harness.evaluate(untouched)
+        expect(untouched.effect).toBe("allow")
+      }
+      // A read the host asks about is still an ask.
+      const read: Input = { ...harness.input(), action: "read", resources: [".env"] }
+      await harness.evaluate(read)
+      expect(harness.reviews()).toBe(3)
+      expect(await harness.rpc.status()).toMatchObject({ reviewScope: "always" })
+    } finally {
+      await harness.cleanup()
+    }
+  }
+})
+
+test("a failed review of an allowed action asks the user, or denies when escalations deny", async () => {
+  for (const escalationMode of ["manual", "deny"] as const) {
+    const harness = await fixture({
+      config: { reviewScope: "always", escalationMode },
+      connectionError: true,
+    })
+    try {
+      const input: Input = { ...harness.input(), effect: "allow" }
+      await harness.evaluate(input)
+      expect(input.effect).toBe(escalationMode === "manual" ? "ask" : "deny")
     } finally {
       await harness.cleanup()
     }

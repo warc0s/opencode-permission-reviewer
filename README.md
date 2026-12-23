@@ -27,7 +27,8 @@ not become new approvals: they lead to manual review or denial, depending on
 the host and configuration.
 
 - **Preserves your policy** — `allow` continues, `deny` stays blocked; neither
-  ever reaches the reviewer.
+  ever reaches the reviewer. On V2, `reviewScope: "always"` also reviews what is
+  already allowed.
 - **Tool-free review**: normal models run in an isolated scratch session with
   every tool denied; Jev uses its typed System One API, which exposes no tools
   or project runtime.
@@ -55,7 +56,8 @@ the host and configuration.
   schemas reliably, or a Jev API key in the trusted process environment (see
   [Choosing the reviewer model](#choosing-the-reviewer-model))
 - A permission policy with at least one `ask` rule — **if nothing is `ask`, the
-  plugin never activates** (everything is already `allow`/`deny`).
+  plugin never activates** (everything is already `allow`/`deny`), unless
+  `reviewScope` is `"always"`.
 
 See [Supported versions](#supported-versions) for the full matrix.
 
@@ -490,6 +492,7 @@ Every option is optional. Numeric/string options are clamped to safe bounds.
 | `policy`                                         | built-in default                                          | string                              | Full local override of the tenant policy text                                                     |
 | `debug`                                          | `false`                                                   | boolean                             | Verbose logs to stderr                                                                            |
 | `enforcementMode`                                | `observe`                                                 | `observe` / `enforce`               | `enforce` applies declarative policy routes; `observe` audits them only                           |
+| `reviewScope`                                    | `ask`                                                     | `ask` / `always`                    | `always` also reviews actions OpenCode already allows, reads aside (V2 only; see below)           |
 | `escalationMode`                                 | `manual`                                                  | `manual` / `deny`                   | How final escalations are disposed (`manual` = human; `deny` = fail-closed reject)                |
 | `maxSessionDepth`                                | `8`                                                       | `1`–`32`                            | Parent-session lineage walk depth                                                                 |
 | `maxParentSessions`                              | `8`                                                       | `0`–`32`                            | Max parent sessions resolved for actor context                                                    |
@@ -509,7 +512,7 @@ set the same field. The project layer cannot choose the reviewer `model`,
 the `policy` text (these decide where code/context travels and how the
 reviewer enforces and reports), cannot redirect `auditPath`, flip
 `retainReviewSessions`, `askDecisions`, or `debug`, grant `actorProfiles`, set
-`repositoryTrust: "trusted"`, downgrade a global `enforcementMode: "enforce"`,
+`repositoryTrust: "trusted"`, change `reviewScope`, downgrade a global `enforcementMode: "enforce"`,
 or relax a trusted `escalationMode: "deny"` / failure-mode deny knob /
 `confidenceThreshold` / any `systemOne*Threshold` / `riskPolicy`. Reviewer
 resource knobs
@@ -535,6 +538,34 @@ never degrade into a universal match. Catch-all rules are spelled explicitly:
 omit `when` entirely, or use `"when": { "always": true }` (valid only alone).
 When a catch-all comes from the trusted global config it simply matches
 everything; project-sourced allow rules are still rejected outright.
+
+#### Reviewing actions that are already allowed
+
+By default the reviewer sees only what OpenCode asks about. When you answer
+**Allow always**, OpenCode saves an `allow` rule for the project that outlives the
+session, and for edits it can cover every file. From then on those requests are
+already allowed, so nothing reviews them.
+
+On OpenCode V2, set `reviewScope` in the **global** config to keep reviewing them:
+
+```jsonc
+// ~/.config/opencode/permission-reviewer.jsonc
+{ "reviewScope": "always" }
+```
+
+| Review of an allowed action | Result                                                           |
+| --------------------------- | ---------------------------------------------------------------- |
+| Approved                    | It runs, with no prompt                                          |
+| Denied                      | It is blocked, with the reason                                   |
+| Escalated or failed         | OpenCode asks you, or it is denied with `escalationMode: "deny"` |
+
+It covers every allowed action, including those allowed by your own rules or by
+OpenCode's defaults, except reads: `read`, `glob`, `grep`, `skill`, `question`, and
+MCP resources. Each action costs one reviewer call, and a host failure that denies
+an `ask` request also denies an allowed one. An action that OpenCode's
+configuration denies stays denied and is not reviewed. V1 reports only `ask`
+requests to plugins, so there the setting has no effect and the plugin logs a
+warning at startup.
 
 #### Interactive vs autonomous
 
@@ -769,8 +800,10 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
 
 ## Safety properties
 
-- Reviews only `ask` requests: V1 handles `permission.asked`, while V2 handles
-  `permission.evaluate` without replacing an existing host decision.
+- Reviews only `ask` requests by default: V1 handles `permission.asked`, while V2
+  handles `permission.evaluate` without replacing an existing host decision. With
+  `reviewScope: "always"`, a V2 review can restrict an action the host already
+  allows, never permit one it denies.
 - **A decision the model labels critical cannot be auto-approved**, even if its
   outcome says `allow`. This does not guarantee that every dangerous action is
   classified correctly by the model.
@@ -899,7 +932,8 @@ binary, blocked, or truncated evidence) remains a reviewer decision.
   rather than downgrading.
 - V2 evaluates pending permissions through `permission.evaluate`. `shell`
   and `subagent` map to the shared internal `bash` and `task` labels. Input
-  already marked allow or deny is not elevated or reviewed.
+  already marked deny is never reviewed or elevated; input already marked allow is
+  reviewed only with `reviewScope: "always"`.
 - Full enrichment assumes a Unix-like system (macOS/Linux). On Windows, SSH and
   Git enrichment degrade gracefully toward fail-safe manual review.
 - **`retainReviewSessions`**: keep it `false` in normal use. Set `true` to retain

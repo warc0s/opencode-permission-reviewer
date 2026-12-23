@@ -10,7 +10,7 @@ import { assert, sha256 } from "./util.mjs"
 export const PINNED_BLOBS = {
   "src/policy.ts": "72dc68cc8de6f536b196e3ffbe840f8b2236cd01",
   "src/context.ts": "e4f4a381c20d299bb5f37f4bb43254490c0da2e5",
-  "src/config.ts": "811151d6c4c549aecc875dedc21a5158f714f878",
+  "src/config.ts": "7282a53bbc784d8862ea42fb1613d4b572773147",
   "src/decision.ts": "ad3443f3bf2ca1b34b3b23e8115c79148e19238b",
   "src/policy/policy-engine.ts": "067e40c6582fb057fdce0b19aff5c9bf9ad2006c",
   "src/escalation.ts": "947f5ed665600927e21be343995cdc4993a45f5a",

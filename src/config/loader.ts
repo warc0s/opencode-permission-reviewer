@@ -170,6 +170,7 @@ const TRUST_BOUNDARY_KEYS = new Set<string>([
   "repositoryTrust",
   "actorProfiles",
   "enforcementMode",
+  "reviewScope",
   "riskPolicy",
   "escalationMode",
   "policyRules",
@@ -211,6 +212,22 @@ const TRUSTED_ONLY_RESOURCE_KEYS = [
   "maxSessionDepth",
   "maxParentSessions",
 ] as const
+
+const MODE_VALUES = {
+  enforcementMode: ["observe", "enforce"],
+  escalationMode: ["manual", "deny"],
+  reviewScope: ["ask", "always"],
+} as const
+
+/** The mode settings of a trusted layer that hold an unknown value. */
+function invalidModes(raw: Record<string, unknown>): string[] {
+  return Object.entries(MODE_VALUES)
+    .filter(([key, values]) => {
+      const value = raw[key]
+      return value !== undefined && !(values as readonly unknown[]).includes(value)
+    })
+    .map(([key]) => `${key} ${JSON.stringify(raw[key])}`)
+}
 
 /** Load and merge config from global, project, and inline sources.
  *
@@ -276,30 +293,10 @@ export function loadResolvedConfig(
     // A mistyped mode silently falls back to the less restrictive default in
     // resolveConfig, so it gets the same fail-closed treatment as a dropped
     // rule: visible degradation instead of a quiet downgrade.
-    const globalEnforcement = globalLayer.raw.enforcementMode
-    if (
-      globalEnforcement !== undefined &&
-      globalEnforcement !== "enforce" &&
-      globalEnforcement !== "observe"
-    ) {
-      degraded.push(
-        `global config enforcementMode ${JSON.stringify(globalEnforcement)} is invalid and was ignored`,
-      )
+    for (const issue of invalidModes(globalLayer.raw)) {
+      degraded.push(`global config ${issue} is invalid and was ignored`)
       console.warn(
-        `permission-reviewer: global config enforcementMode ${JSON.stringify(globalEnforcement)} is invalid and was ignored; automatic approval stays disabled until it is fixed`,
-      )
-    }
-    const globalEscalation = globalLayer.raw.escalationMode
-    if (
-      globalEscalation !== undefined &&
-      globalEscalation !== "manual" &&
-      globalEscalation !== "deny"
-    ) {
-      degraded.push(
-        `global config escalationMode ${JSON.stringify(globalEscalation)} is invalid and was ignored`,
-      )
-      console.warn(
-        `permission-reviewer: global config escalationMode ${JSON.stringify(globalEscalation)} is invalid and was ignored; automatic approval stays disabled until it is fixed`,
+        `permission-reviewer: global config ${issue} is invalid and was ignored; automatic approval stays disabled until it is fixed`,
       )
     }
   }
@@ -322,26 +319,8 @@ export function loadResolvedConfig(
     ) {
       degraded.push("inline config escalationReviewer is invalid and was ignored")
     }
-    const inlineEnforcement = inlineOptions.enforcementMode
-    if (
-      inlineEnforcement !== undefined &&
-      inlineEnforcement !== "enforce" &&
-      inlineEnforcement !== "observe"
-    ) {
-      degraded.push(
-        `inline config enforcementMode ${JSON.stringify(inlineEnforcement)} is invalid and was ignored`,
-      )
-    }
-    const inlineEscalation = inlineOptions.escalationMode
-    if (
-      inlineEscalation !== undefined &&
-      inlineEscalation !== "manual" &&
-      inlineEscalation !== "deny"
-    ) {
-      degraded.push(
-        `inline config escalationMode ${JSON.stringify(inlineEscalation)} is invalid and was ignored`,
-      )
-    }
+    for (const issue of invalidModes(inlineOptions))
+      degraded.push(`inline config ${issue} is invalid and was ignored`)
   }
 
   // Dropped project rules are warned about but never degrade the config:
@@ -523,6 +502,10 @@ function mergeWithTrustBoundary(
       delete clamped.enforcementMode
     }
   }
+
+  // reviewScope: a wider scope sends more of the session to the provider and
+  // adds a model call per action, so a repository may not change it either way.
+  delete clamped.reviewScope
 
   // riskPolicy: project can narrow allow cells and harden failure knobs, never
   // relax a trusted deny or widen an allow cell. A non-object value (including

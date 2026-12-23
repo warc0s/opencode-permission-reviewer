@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `reviewScope: "always"` (OpenCode V2) also reviews actions that OpenCode already
+  allows, reads aside, so answering "Allow always" no longer ends the reviews. An
+  approval stays silent, a denial blocks the action, and an escalation asks you.
+  The default, `"ask"`, keeps the current behavior. Only the global config can set
+  it, and `doctor` shows it.
+
 ## [2.6.1] - 2026-12-17
 
 ### Added

@@ -11,6 +11,7 @@ import { ReviewAttempt } from "../../core/review-attempt.ts"
 import { evaluateReview } from "../../core/review-engine.ts"
 import { createUiStatus, type ReviewUiStatus } from "../../ui-protocol.ts"
 import { ReviewerRpc } from "../../ui/rpc.ts"
+import { REVIEW_RESULT_TOOL } from "./reviewer-backend.ts"
 import type { ReviewEnvelope, ReviewExecutionResult } from "../../types.ts"
 import { connectV2Host } from "./connection.ts"
 import { createV2ContextReader } from "./context-reader.ts"
@@ -33,6 +34,24 @@ export async function setup(ctx: Context): Promise<() => Promise<void>> {
     createBackend: createV2ReviewerBackend,
   })
 }
+
+/** Actions the "always" scope leaves alone once the host allows them. */
+const UNREVIEWED_WHEN_ALLOWED = new Set([
+  // They read, or only talk to the user.
+  "read",
+  "glob",
+  "grep",
+  "list",
+  "skill",
+  "question",
+  "opencode_list_mcp_resources",
+  "opencode_read_mcp_resource",
+  // The tool that crosses the boundary asks for its own action next.
+  "external_directory",
+  // A precaution: tested hosts do not evaluate the reviewer's own answer, and
+  // reviewing it would start another review.
+  REVIEW_RESULT_TOOL,
+])
 
 /** Host effects are injectable without changing the plugin entry contract. */
 export async function setupWithServices(
@@ -99,6 +118,7 @@ export async function setupWithServices(
       outputFormat: systemOneReviewer ? "system_one" : config.outputFormat,
       model: config.model,
       variant: systemOneReviewer ? "system-one" : config.variant,
+      reviewScope: config.reviewScope,
       configDegraded: config.configDegraded ?? [],
       effectiveConfigHash,
       connection: connectionState,
@@ -161,7 +181,9 @@ export async function setupWithServices(
       if (!disposed) for (const { attempt } of requests.values()) attempt.close("cancelled")
     })
   const permissionRegistration = await ctx.permission.hook("evaluate", async (input) => {
-    if (input.effect !== "ask") return
+    const reviewAllowed =
+      config.reviewScope === "always" && !UNREVIEWED_WHEN_ALLOWED.has(input.action)
+    if (input.effect !== "ask" && !(input.effect === "allow" && reviewAllowed)) return
     if (disposed || !eventStreamHealthy) {
       input.effect = "deny"
       input.message = disposed

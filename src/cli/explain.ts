@@ -306,6 +306,7 @@ async function runDoctor(argv: string[]): Promise<number> {
       project: sources.project,
       model: config.model,
       enforcementMode: config.enforcementMode,
+      reviewScope: config.reviewScope,
       repositoryTrust: config.repositoryTrust,
       policyRuleCount: config.policyRules.length,
       effectivePolicyHash: effectiveHash,
@@ -358,6 +359,11 @@ async function runDoctor(argv: string[]): Promise<number> {
       ? "declarative rules audited only; reviewer auto-allow/deny remains active"
       : "declarative rules enforced; reviewer decisions unchanged"
   console.error(`  mode:       ${report.config.enforcementMode} (${modeNote})`)
+  const scopeNote =
+    report.config.reviewScope === "always"
+      ? "also reviews allowed actions, reads aside; OpenCode V2 only"
+      : "reviews only what OpenCode asks about"
+  console.error(`  scope:      ${report.config.reviewScope} (${scopeNote})`)
   console.error(`  trust:      ${report.config.repositoryTrust}`)
   console.error(
     `  rules:      ${report.config.policyRuleCount} (effectivePolicyHash: ${effectiveHash})`,

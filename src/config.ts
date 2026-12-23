@@ -49,6 +49,7 @@ export const DEFAULT_CONFIG: ReviewerConfig = {
   audit: true,
   debug: false,
   enforcementMode: "observe",
+  reviewScope: "ask",
   escalationMode: "manual",
   maxSessionDepth: 8,
   maxParentSessions: 8,
@@ -560,6 +561,7 @@ export function resolveConfig(options: Record<string, unknown> | undefined): Rev
     debug: typeof source.debug === "boolean" ? source.debug : DEFAULT_CONFIG.debug,
     enforcementMode:
       source.enforcementMode === "enforce" ? "enforce" : DEFAULT_CONFIG.enforcementMode,
+    reviewScope: source.reviewScope === "always" ? "always" : DEFAULT_CONFIG.reviewScope,
     escalationMode: resolveEscalationMode(source.escalationMode),
     maxSessionDepth: boundedInteger(source.maxSessionDepth, DEFAULT_CONFIG.maxSessionDepth, 1, 32),
     maxParentSessions: boundedInteger(

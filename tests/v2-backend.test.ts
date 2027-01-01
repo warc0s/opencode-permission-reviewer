@@ -9,6 +9,7 @@ import type { Plugin } from "@opencode/plugin"
 import { V2ReviewerBackend } from "../src/opencode/v2/reviewer-backend.ts"
 import { DEFAULT_CONFIG } from "../src/config.ts"
 import { ReviewAttempt } from "../src/core/review-attempt.ts"
+import { REVIEWER_SYSTEM_PROMPT } from "../src/policy.ts"
 import type { ReviewEnvelope, ReviewerConfig } from "../src/types.ts"
 import { config, decision, request } from "./helpers.ts"
 
@@ -54,6 +55,8 @@ function fixture(
   let toolHook!: (event: { sessionID: string; tool: string }) => void
   let directory = ""
   let requestedVariant: string | undefined
+  let requestedAgent: string | undefined
+  let sentSystem: unknown[] = []
   const directories: string[] = []
   const activated = new Set<string>()
   let sessionID = ""
@@ -197,11 +200,13 @@ function fixture(
     session: {
       create: async (input: {
         id: string
+        agent?: string
         location: { directory: string }
         model: { variant?: string }
         permissions: unknown[]
       }) => {
         sessionID = input.id
+        requestedAgent = input.agent
         requestedVariant = input.model.variant
         sessionIDs.push(sessionID)
         expect(input.permissions[0]).toEqual({ action: "*", resource: "*", effect: "deny" })
@@ -219,6 +224,7 @@ function fixture(
           tools: { permission_reviewer_result: tool, shell: {} },
         }
         contextHook(event)
+        sentSystem = event.system
         messagesBySession.set(current, JSON.stringify(event.messages))
         expect(JSON.stringify(event.system)).not.toContain("UNTRUSTED_SYSTEM")
         expect(JSON.stringify(event.messages)).not.toContain("UNTRUSTED_HISTORY")
@@ -307,6 +313,8 @@ function fixture(
       sessionID,
       sessionIDs,
       removed: removed.has(sessionID),
+      agent: requestedAgent,
+      system: sentSystem,
       requestedVariant,
       messagesBySession,
       prompts,
@@ -356,6 +364,23 @@ test("isolated structured and text backends preserve scope, variant, and retenti
       expect(harness.backend.owns(state.sessionID)).toBe(false)
       expect(existsSync(state.directory + "/index.js")).toBe(true)
       await expect(harness.unrelated()).rejects.toThrow("Not an active")
+    } finally {
+      await harness.cleanup()
+    }
+  }
+})
+
+// Claude Agent sends the session agent's prompt and ignores a system prompt replaced by a hook.
+test("the review session's agent carries the same instructions as the request", async () => {
+  for (const format of ["json_schema", "text"] as const) {
+    const harness = fixture({ format })
+    try {
+      await harness.run()
+      const { agent, directory, system } = harness.state()
+      const host = JSON.parse(await readFile(join(directory, "opencode.json"), "utf8"))
+      const instructions = host.agents[agent ?? ""]?.system
+      expect(instructions).toStartWith(REVIEWER_SYSTEM_PROMPT)
+      expect(system).toEqual([{ type: "text", text: instructions }])
     } finally {
       await harness.cleanup()
     }

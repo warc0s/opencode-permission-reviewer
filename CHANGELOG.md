@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Audit records include `hostEffect`, what OpenCode had decided before the review,
   so a report can tell the actions that only `reviewScope: "always"` covered.
 
+### Fixed
+
+- V2 reviews with a `claude-agent` model receive the reviewer's safety
+  instructions. That provider builds its prompt from the session's agent, so it
+  reviewed with the user's default agent prompt instead.
+
 ## [2.6.1] - 2026-12-17
 
 ### Added

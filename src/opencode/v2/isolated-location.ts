@@ -51,10 +51,12 @@ async function removeAbandoned(base: string): Promise<void> {
   }
 }
 
-/** A host-loaded bootstrap registers only this backend's isolated hooks. */
+/** A host-loaded bootstrap registers only this backend's isolated hooks. `agents` are
+ *  host agent definitions that exist only in this location. */
 export async function createIsolatedLocation(
   activate: Activate,
   base: string = DEFAULT_BASE,
+  agents: Record<string, { system: string; hidden: boolean }> = {},
 ): Promise<{ directory: string; pluginID: string; release(): void }> {
   const root = await ensurePrivateDirectory(base)
   await removeAbandoned(root)
@@ -92,7 +94,7 @@ export async function createIsolatedLocation(
     )
     await writeFile(
       join(directory, "opencode.json"),
-      JSON.stringify({ plugins: ["-opencode.config.mcp", directory] }),
+      JSON.stringify({ plugins: ["-opencode.config.mcp", directory], agents }),
       { flag: "wx", mode: 0o600 },
     )
     directories.add(directory)

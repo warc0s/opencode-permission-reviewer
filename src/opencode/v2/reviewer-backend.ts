@@ -21,6 +21,8 @@ type Context = Parameters<Plugin.Plugin["setup"]>[0]
 const TOOL = "permission_reviewer_result"
 /** The permission action a reviewer session answers with. */
 export { TOOL as REVIEW_RESULT_TOOL }
+/** Distinct from any agent a user would define, whose global settings would merge into it. */
+const AGENT = "permission-reviewer-isolated"
 const resultSchema = z
   .object({
     version: z.literal(2),
@@ -67,6 +69,11 @@ export class V2ReviewerBackend {
     return this.sessions.has(sessionID)
   }
 
+  private instructions(): string {
+    if (this.config.outputFormat !== "json_schema") return REVIEWER_SYSTEM_PROMPT
+    return `${REVIEWER_SYSTEM_PROMPT}\nReturn the decision using ${TOOL} exactly once, then stop.`
+  }
+
   async register(ctx: Context = this.ctx): Promise<() => Promise<void>> {
     const registrations: Array<{ dispose(): Promise<void> }> = []
     try {
@@ -101,16 +108,7 @@ export class V2ReviewerBackend {
           }
           if (pending.closing || !pending.attempt.active())
             throw new Error("Review no longer active")
-          event.system = [
-            {
-              type: "text",
-              text:
-                REVIEWER_SYSTEM_PROMPT +
-                (pending.structured
-                  ? `\nReturn the decision using ${TOOL} exactly once, then stop.`
-                  : ""),
-            },
-          ]
+          event.system = [{ type: "text", text: this.instructions() }]
           event.messages = [{ role: "user", content: [{ type: "text", text: pending.prompt }] }]
           const definition = event.tools[TOOL]
           event.tools =
@@ -189,7 +187,7 @@ export class V2ReviewerBackend {
       const failed = results.find((result) => result.status === "rejected")
       if (failed) throw failed.reason
     }
-    const isolated = await createIsolatedLocation(async (context) => {
+    const activate = async (context: Context) => {
       if (this.closing) return async () => {}
       const cleanup = await this.register(context)
       const registration = async () => {
@@ -199,7 +197,12 @@ export class V2ReviewerBackend {
       registrations.add(registration)
       if (this.closing) await registration()
       return registration
-    }, this.locationBase)
+    }
+    // The Claude Agent provider builds its prompt from the session's agent and drops the first
+    // system part, so the context hook alone would leave its reviews without these instructions.
+    const isolated = await createIsolatedLocation(activate, this.locationBase, {
+      [AGENT]: { system: this.instructions(), hidden: true },
+    })
     try {
       const signal = AbortSignal.any([this.locationAbort.signal, AbortSignal.timeout(15_000)])
       await waitForIsolationActive(client, isolated.directory, isolated.pluginID, signal)
@@ -264,6 +267,7 @@ export class V2ReviewerBackend {
           {
             id,
             title: "Permission review",
+            agent: AGENT,
             location: { directory },
             model: {
               id: modelID,
